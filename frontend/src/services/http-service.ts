@@ -15,8 +15,9 @@ axios.interceptors.request.use(
         if (config.url && !/^https?:\/\//i.test(config.url)) {
             config.url = getBaseURL(backend_url) + config.url;
         }
-        // Binary uploads (e.g. product photos) keep their own Content-Type; everything else is JSON.
-        if (!(config.data instanceof Blob)) {
+        // Binary uploads (e.g. product photos) keep their own Content-Type, and multipart FormData
+        // is left for the browser to set (it adds the boundary); everything else is JSON.
+        if (!(config.data instanceof Blob) && !(config.data instanceof FormData)) {
             config.headers["Content-Type"] = "application/json";
         }
 

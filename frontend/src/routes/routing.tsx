@@ -24,6 +24,10 @@ export const Routing = {
     ProjectDetail: `/projects/:id`,
     Tasks: `/tasks`,
     Timesheets: `/timesheets`,
+    AfterServices: `/after-services`,
+    AfterServiceNew: `/after-services/new`,
+    AfterServiceDetail: `/after-services/:id`,
+    AfterServiceEdit: `/after-services/:id/edit`,
     Forbidden: `/forbidden`
 };
 
@@ -52,7 +56,12 @@ export const RouteTitles: Record<string, string> = {
     [Routing.ProjectDetail]: "Project Details",
     [Routing.Tasks]: "Tasks",
     [Routing.Timesheets]: "Timesheet",
+    [Routing.AfterServices]: "After Services",
+    [Routing.AfterServiceNew]: "New After Service",
     [Routing.Forbidden]: "Forbidden",
 };
+/** URLs of one After Service's admin detail / edit pages. */
+export const afterServiceDetailPath = (id: number) => `${Routing.AfterServices}/${id}`;
+export const afterServiceEditPath = (id: number) => `${Routing.AfterServices}/${id}/edit`;
 /** URL of one Pending Bill account's details page (its key is a normalized seller name). */
 export const pendingBillAccountPath = (accountKey: string) => `${Routing.AccountPendingBill}/${encodeURIComponent(accountKey)}`;

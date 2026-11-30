@@ -34,6 +34,8 @@ const TaskStatusHistory = require("./taskStatusHistory.model");
 const ActivityLog = require("./activityLog.model");
 const TaskNote = require("./taskNote.model");
 const TimesheetEntry = require("./timesheetEntry.model");
+const AfterService = require("./afterService.model");
+const AfterServiceFile = require("./afterServiceFile.model");
 
 // Role associations
 Role.hasMany(User, { foreignKey: "roleId" });
@@ -280,6 +282,12 @@ User.hasMany(ActivityLog, { foreignKey: "actorId" });
 ActivityLog.belongsTo(User, { foreignKey: "actorId", as: "actor" });
 ActivityLog.belongsTo(User, { foreignKey: "subjectUserId", as: "subject" });
 
+// After Services — reusable WhatsApp messages with files (see afterService.model.js).
+User.hasMany(AfterService, { foreignKey: "createdBy" });
+AfterService.belongsTo(User, { foreignKey: "createdBy", as: "creator" });
+AfterService.hasMany(AfterServiceFile, { foreignKey: "afterServiceId", as: "files", onDelete: "CASCADE" });
+AfterServiceFile.belongsTo(AfterService, { foreignKey: "afterServiceId" });
+
 module.exports = {
   User,
   Role,
@@ -317,4 +325,6 @@ module.exports = {
   ActivityLog,
   TaskNote,
   TimesheetEntry,
+  AfterService,
+  AfterServiceFile,
 };

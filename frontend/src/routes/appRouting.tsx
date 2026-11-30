@@ -29,6 +29,9 @@ const Projects = lazy(() => import('../pages/projects/Projects'));
 const ProjectDetail = lazy(() => import('../pages/projects/ProjectDetail'));
 const Tasks = lazy(() => import('../pages/tasks/Tasks'));
 const Timesheets = lazy(() => import('../pages/timesheets/Timesheets'));
+const AfterServices = lazy(() => import('../pages/afterServices/AfterServices'));
+const AfterServiceForm = lazy(() => import('../pages/afterServices/AfterServiceForm'));
+const AfterServiceDetail = lazy(() => import('../pages/afterServices/AfterServiceDetail'));
 const Forbidden = lazy(() => import('../pages/error/Forbidden'));
 const LoadingFallback = lazy(() => import('../pages/loadingfallback/LoadingFallback'));
 
@@ -362,6 +365,62 @@ const routesConfig = [
               <Suspense fallback={<LoadingFallback />}>
                 <MainLayout>
                   <Timesheets />
+                </MainLayout>
+              </Suspense>
+            </PermissionGuard>
+          </AuthGuard>
+        )
+      },
+      {
+        path: Routing.AfterServices,
+        element: (
+          <AuthGuard>
+            <PermissionGuard requiredPath="/after-services">
+              <Suspense fallback={<LoadingFallback />}>
+                <MainLayout>
+                  <AfterServices />
+                </MainLayout>
+              </Suspense>
+            </PermissionGuard>
+          </AuthGuard>
+        )
+      },
+      {
+        path: Routing.AfterServiceNew,
+        element: (
+          <AuthGuard>
+            <PermissionGuard requiredPath="/after-services">
+              <Suspense fallback={<LoadingFallback />}>
+                <MainLayout>
+                  <AfterServiceForm />
+                </MainLayout>
+              </Suspense>
+            </PermissionGuard>
+          </AuthGuard>
+        )
+      },
+      {
+        path: Routing.AfterServiceDetail,
+        element: (
+          <AuthGuard>
+            <PermissionGuard requiredPath="/after-services">
+              <Suspense fallback={<LoadingFallback />}>
+                <MainLayout>
+                  <AfterServiceDetail />
+                </MainLayout>
+              </Suspense>
+            </PermissionGuard>
+          </AuthGuard>
+        )
+      },
+      {
+        path: Routing.AfterServiceEdit,
+        element: (
+          <AuthGuard>
+            <PermissionGuard requiredPath="/after-services">
+              <Suspense fallback={<LoadingFallback />}>
+                <MainLayout>
+                  <AfterServiceForm />
                 </MainLayout>
               </Suspense>
             </PermissionGuard>

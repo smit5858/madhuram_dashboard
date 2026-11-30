@@ -35,6 +35,7 @@ import {
     FolderKanban,
     Clock,
     AppWindow,
+    Wrench,
     type LucideIcon,
 } from "lucide-react";
 
@@ -54,6 +55,7 @@ const ROUTE_ICON_MAP: Record<string, LucideIcon> = {
     "/couriers-companies": Building2,
     "/customers": Contact,
     "/leads": UserSquare2,
+    "/after-services": Wrench,
     "/users": Users,
     "/account": UserCircle2,
     "/account/income": Banknote,

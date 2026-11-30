@@ -46,6 +46,7 @@ const platforms = require("./routes/platform.routes");
 const projects = require("./routes/project.routes");
 const tasks = require("./routes/task.routes");
 const timesheets = require("./routes/timesheet.routes");
+const afterServices = require("./routes/afterService.routes");
 
 app.get("/", (req, res) => res.send("API running"));
 app.use("/auth", auth);
@@ -74,6 +75,7 @@ app.use("/platforms", platforms);
 app.use("/projects", projects);
 app.use("/tasks", tasks);
 app.use("/timesheets", timesheets);
+app.use("/after-services", afterServices);
 
 
 const PORT = process.env.PORT || 3000;
@@ -148,6 +150,7 @@ const ensureAllRoutesAndPermissions = async () => {
       { name: "Projects", path: "/projects", module: "Tasks" },
       { name: "Tasks", path: "/tasks", module: "Tasks" },
       { name: "Timesheet", path: "/timesheets", module: "Tasks" },
+      { name: "After Services", path: "/after-services" },
     ];
 
     for (const rDef of SYSTEM_ROUTES) {
@@ -709,6 +712,39 @@ const ensureSaleBankAccountsAllowDuplicates = async () => {
   await queryInterface.removeIndex("sale_bank_accounts", duplicateIndex.name);
 };
 
+// after_services went through two earlier shapes during development — one entry per customer with a
+// public share link (customerId, read/view tracking, shareToken/expiry/revoked), then a template
+// linked to a product (productId) with an after_service_sends log. It's now just a reusable message
+// with files, so those columns and the log table are dropped. Done explicitly before
+// sync({alter:true}) — customerId/productId carry foreign keys that have to be removed first, which
+// alter doesn't reliably do. Existing rows (title/description/files) are kept.
+// Idempotent: a no-op once they're gone (and on a fresh DB, where the table doesn't exist yet).
+const ensureAfterServiceLegacyColumnsDropped = async () => {
+  const queryInterface = sequelize.getQueryInterface();
+  const tables = await queryInterface.showAllTables();
+  const tableNames = tables.map((table) => (typeof table === "string" ? table : table.tableName));
+  if (tableNames.includes("after_service_sends")) await queryInterface.dropTable("after_service_sends");
+  if (!tableNames.includes("after_services")) return;
+
+  const LEGACY_COLUMNS = ["customerId", "productId", "isRead", "readAt", "viewCount", "lastViewedAt", "shareToken", "shareExpiresAt", "shareRevoked"];
+  const columns = await queryInterface.describeTable("after_services");
+  const present = LEGACY_COLUMNS.filter((c) => columns[c]);
+  if (present.length === 0) return;
+
+  const [fks] = await sequelize.query(
+    `SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'after_services'
+       AND COLUMN_NAME IN (?) AND REFERENCED_TABLE_NAME IS NOT NULL`,
+    { replacements: [present] }
+  );
+  for (const fk of fks) {
+    await sequelize.query(`ALTER TABLE after_services DROP FOREIGN KEY \`${fk.CONSTRAINT_NAME}\``);
+  }
+  for (const column of present) {
+    await queryInterface.removeColumn("after_services", column);
+  }
+};
+
 // Deletes the same stale Route rows as pruneObsoleteRoutes, but with raw SQL and before
 // sync({alter:true}) runs. Route.model.js now declares a unique index on `name`; sync({alter:true})
 // adds it with a plain ALTER TABLE, which fails with ER_DUP_ENTRY if two rows still share a name
@@ -809,6 +845,9 @@ sequelize
   })
   .then(() => {
     return ensureCourierDeliveryModeBackfilled();
+  })
+  .then(() => {
+    return ensureAfterServiceLegacyColumnsDropped();
   })
   .then(() => {
     return sequelize.sync({ alter: true });
