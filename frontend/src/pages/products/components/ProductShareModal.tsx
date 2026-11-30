@@ -56,7 +56,7 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiB
   const pdfPrice = isPriceEdited ? sharePrice ?? 0 : undefined;
   const debouncedPdfPrice = useDebounce(pdfPrice, 500);
 
-  // Same per-photo cache ProductImageUpload renders from — the blobs are attached to native shares.
+  // Same per-photo cache ProductImageUpload renders from — the blobs are attached to the WhatsApp share.
   const { blobs: photoBlobs } = useProductImages(product.id, product.images, apiBase);
   const photoKey = (product.images ?? []).map((img) => img.id).join(",");
 
@@ -82,8 +82,22 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiB
       { type: "application/pdf" }
     );
 
-  const handleWhatsApp = () => {
-    window.open(getProductWhatsAppUrl(cp), "_blank", "noopener,noreferrer");
+  // Text + photos through the share sheet (pick WhatsApp there). A wa.me link can't carry images, so
+  // it's only the fallback when there are no photos or this device can't share image files.
+  const handleWhatsApp = async () => {
+    const base = productShareFileName(cp).replace(/\.pdf$/, "");
+    const photos = photoBlobs.map(
+      (blob, i) => new File([blob], `${base}${photoBlobs.length > 1 ? `_${i + 1}` : ""}.jpg`, { type: blob.type || "image/jpeg" })
+    );
+    if (!photos.length || !navigator.canShare?.({ files: photos })) {
+      window.open(getProductWhatsAppUrl(cp), "_blank", "noopener,noreferrer");
+      return;
+    }
+    try {
+      await shareFile(photos, { title: `${cp.name} — ${SHARE_COMPANY_NAME}`, text: buildProductShareMessage(cp) });
+    } catch (err) {
+      toast.error(await getBlobErrorMessage(err, `Failed to share ${itemLabel.toLowerCase()}`));
+    }
   };
 
   const handleDownload = async () => {
@@ -101,14 +115,9 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiB
   const handleNativeShare = async () => {
     setIsSharing(true);
     try {
+      // PDF only — no photos or message text (those go with the WhatsApp button).
       const pdf = new File([await getPdfBlob()], productShareFileName(cp), { type: "application/pdf" });
-      // Photos first so WhatsApp shows them as pictures; dropped if this device can't share them with the PDF.
-      const base = productShareFileName(cp).replace(/\.pdf$/, "");
-      const photos = photoBlobs.map(
-        (blob, i) => new File([blob], `${base}${photoBlobs.length > 1 ? `_${i + 1}` : ""}.jpg`, { type: blob.type || "image/jpeg" })
-      );
-      const files = photos.length && navigator.canShare?.({ files: [...photos, pdf] }) ? [...photos, pdf] : [pdf];
-      await shareFile(files, { title: `${cp.name} — ${SHARE_COMPANY_NAME}`, text: buildProductShareMessage(cp) });
+      await shareFile(pdf, { title: `${cp.name} — ${SHARE_COMPANY_NAME}` });
     } catch (err) {
       toast.error(await getBlobErrorMessage(err, `Failed to share ${itemLabel.toLowerCase()}`));
     } finally {
