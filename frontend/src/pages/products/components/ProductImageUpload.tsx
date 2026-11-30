@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import { ChevronLeft, ChevronRight, Loader2, Plus, Star, Trash2, UploadCloud } from "lucide-react";
 import LOGO from "@/assets/logo.png";
-import productService, { MAX_PRODUCT_IMAGES, type ProductImageRef } from "@/services/product.service";
+import productService, { MAX_PRODUCT_IMAGES, type ProductApiBase, type ProductImageRef } from "@/services/product.service";
 import { useProductImage, productImageQueryKey } from "@/hook/useProductImage";
 import { prepareProductImage } from "@/pages/products/utils/productImage";
 
@@ -17,14 +17,16 @@ interface ProductImageUploadProps {
   onChange?: (images: ProductImageRef[]) => void;
   /** Tailwind classes for the main photo frame (its aspect ratio). Fixed, so every product looks the same. */
   frameClassName?: string;
+  /** API route group — "/software" for software items (checked against the Software permission). */
+  apiBase?: ProductApiBase;
 }
 
 type ApiError = { response?: { data?: { message?: string } }; message?: string };
 const errorMessage = (err: unknown, fallback: string) => (err as ApiError).response?.data?.message || (err as ApiError).message || fallback;
 
 /** Square thumbnail in the strip under the main photo. */
-const Thumb = ({ productId, imageId, active, isCover, onClick }: { productId: number; imageId: number; active: boolean; isCover: boolean; onClick: () => void }) => {
-  const { url, isLoading } = useProductImage(productId, imageId);
+const Thumb = ({ productId, imageId, active, isCover, onClick, apiBase }: { productId: number; imageId: number; active: boolean; isCover: boolean; onClick: () => void; apiBase: ProductApiBase }) => {
+  const { url, isLoading } = useProductImage(productId, imageId, apiBase);
   return (
     <button
       type="button"
@@ -56,7 +58,7 @@ const Thumb = ({ productId, imageId, active, isCover, onClick }: { productId: nu
  * cards look consistent whatever the photo's shape. The first photo is the cover.
  * Render with `key={productId}` so local state resets when the product changes.
  */
-const ProductImageUpload = ({ productId, images: imagesProp, productName, canEdit, onChange, frameClassName = "aspect-[4/3]" }: ProductImageUploadProps) => {
+const ProductImageUpload = ({ productId, images: imagesProp, productName, canEdit, onChange, frameClassName = "aspect-[4/3]", apiBase = "/products" }: ProductImageUploadProps) => {
   const queryClient = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
   // Local copy after a change — the parent's product snapshot may be stale (and in the Edit form it
@@ -66,18 +68,19 @@ const ProductImageUpload = ({ productId, images: imagesProp, productName, canEdi
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const selectedIndex = Math.max(0, images.findIndex((img) => img.id === selectedId));
   const selected = images[selectedIndex] ?? null;
-  const { url, isLoading } = useProductImage(productId, selected?.id);
+  const { url, isLoading } = useProductImage(productId, selected?.id, apiBase);
   const [isUploading, setIsUploading] = useState(false);
   const slotsLeft = MAX_PRODUCT_IMAGES - images.length;
 
   const applyImages = (next: ProductImageRef[]) => {
     setImagesOverride(next);
     queryClient.invalidateQueries({ queryKey: ["products"] });
+    if (apiBase === "/software") queryClient.invalidateQueries({ queryKey: ["software"] });
     onChange?.(next);
   };
 
   const coverMutation = useMutation({
-    mutationFn: (imageId: number) => productService.setProductCoverImage(productId, imageId),
+    mutationFn: (imageId: number) => productService.setProductCoverImage(productId, imageId, apiBase),
     onSuccess: (res) => {
       toast.success("Cover photo updated");
       applyImages(res.data.data.images);
@@ -86,7 +89,7 @@ const ProductImageUpload = ({ productId, images: imagesProp, productName, canEdi
   });
 
   const removeMutation = useMutation({
-    mutationFn: (imageId: number) => productService.deleteProductImage(productId, imageId),
+    mutationFn: (imageId: number) => productService.deleteProductImage(productId, imageId, apiBase),
     onSuccess: (res, imageId) => {
       toast.success("Product photo removed");
       queryClient.removeQueries({ queryKey: productImageQueryKey(imageId) });
@@ -112,7 +115,7 @@ const ProductImageUpload = ({ productId, images: imagesProp, productName, canEdi
     let added = 0;
     for (const file of files.slice(0, slotsLeft)) {
       try {
-        const res = await productService.uploadProductImage(productId, await prepareProductImage(file));
+        const res = await productService.uploadProductImage(productId, await prepareProductImage(file), apiBase);
         latest = res.data.data.images;
         added += 1;
       } catch (err) {
@@ -253,7 +256,7 @@ const ProductImageUpload = ({ productId, images: imagesProp, productName, canEdi
       {(images.length > 1 || (canEdit && images.length > 0)) && (
         <div className="mt-2 grid grid-cols-4 gap-2">
           {images.map((img, i) => (
-            <Thumb key={img.id} productId={productId} imageId={img.id} active={i === selectedIndex} isCover={i === 0} onClick={() => setSelectedId(img.id)} />
+            <Thumb key={img.id} productId={productId} imageId={img.id} active={i === selectedIndex} isCover={i === 0} onClick={() => setSelectedId(img.id)} apiBase={apiBase} />
           ))}
           {canEdit && slotsLeft > 0 && (
             <button

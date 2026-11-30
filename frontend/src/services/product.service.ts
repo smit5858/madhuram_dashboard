@@ -161,9 +161,13 @@ export type ProductExportFormat = "pdf" | "excel";
 const exportProducts = (format: ProductExportFormat) =>
   httpService.get<Blob>("/products/export", { params: { format }, responseType: "blob" });
 
+/** Route group a product is served under — software has its own page/permission ("/software") with
+ *  the same share/photo endpoints, so the Share dialog and photo gallery work there too. */
+export type ProductApiBase = "/products" | "/software";
+
 /** Customer-facing product catalogue card PDF (Share action) — backend whitelists customer-safe fields only. */
-const downloadProductSharePdf = (id: number, price?: number) =>
-  httpService.get<Blob>(`/products/${id}/share.pdf`, {
+const downloadProductSharePdf = (id: number, price?: number, base: ProductApiBase = "/products") =>
+  httpService.get<Blob>(`${base}/${id}/share.pdf`, {
     // Optional share-only price override (never saved); 0 hides the price.
     params: price !== undefined ? { price } : undefined,
     responseType: "blob",
@@ -175,21 +179,21 @@ export const MAX_PRODUCT_IMAGES = 4;
 type ProductImagesResponse = { success: boolean; message: string; data: { images: ProductImageRef[] } };
 
 /** One product photo as a blob — authenticated, so it can't be a plain <img src> URL. */
-const getProductImage = (productId: number, imageId: number) =>
-  httpService.get<Blob>(`/products/${productId}/images/${imageId}`, { responseType: "blob" });
+const getProductImage = (productId: number, imageId: number, base: ProductApiBase = "/products") =>
+  httpService.get<Blob>(`${base}/${productId}/images/${imageId}`, { responseType: "blob" });
 
 /** Adds one photo (max MAX_PRODUCT_IMAGES). Send a JPEG/PNG blob (see pages/products/utils/productImage.ts). */
-const uploadProductImage = (productId: number, image: Blob) =>
-  httpService.post<ProductImagesResponse>(`/products/${productId}/images`, image, {
+const uploadProductImage = (productId: number, image: Blob, base: ProductApiBase = "/products") =>
+  httpService.post<ProductImagesResponse>(`${base}/${productId}/images`, image, {
     headers: { "Content-Type": image.type || "image/jpeg" },
   });
 
 /** Makes this photo the cover (first) one — used as the share card / PDF hero. */
-const setProductCoverImage = (productId: number, imageId: number) =>
-  httpService.put<ProductImagesResponse>(`/products/${productId}/images/${imageId}/cover`);
+const setProductCoverImage = (productId: number, imageId: number, base: ProductApiBase = "/products") =>
+  httpService.put<ProductImagesResponse>(`${base}/${productId}/images/${imageId}/cover`);
 
-const deleteProductImage = (productId: number, imageId: number) =>
-  httpService.delete<ProductImagesResponse>(`/products/${productId}/images/${imageId}`);
+const deleteProductImage = (productId: number, imageId: number, base: ProductApiBase = "/products") =>
+  httpService.delete<ProductImagesResponse>(`${base}/${productId}/images/${imageId}`);
 
 /** Products_Export_2026-11-18.xlsx — kept in sync with backend productExport.service.js#productExportFileBase. */
 export const productExportFileName = (format: ProductExportFormat) => {

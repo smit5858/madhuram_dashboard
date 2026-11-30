@@ -4,7 +4,7 @@ import toast from "react-hot-toast";
 import { Check, ChevronDown, ChevronUp, Download, Loader2, MessageCircle, RotateCcw, Share2, XCircle } from "lucide-react";
 import { blurNumberInputOnWheel } from "@/shared/utils/input";
 import LOGO from "@/assets/logo.png";
-import productService, { type ProductData, type ProductImageRef } from "@/services/product.service";
+import productService, { type ProductApiBase, type ProductData, type ProductImageRef } from "@/services/product.service";
 import { useProductImages } from "@/hook/useProductImage";
 import { useDebounce } from "@/hook/useDebounce";
 import ProductImageUpload from "@/pages/products/components/ProductImageUpload";
@@ -25,6 +25,8 @@ interface ProductShareModalProps {
   /** Products "update" permission — lets the user add/change the photo right from the preview. */
   canEditImage: boolean;
   onImageChange?: (images: ProductImageRef[]) => void;
+  /** "/software" when opened from the Software page — share PDF and photos then use the Software permission. */
+  apiBase?: ProductApiBase;
 }
 
 /** Descriptions longer than this (or with many lines) are collapsed behind "Read more" in the preview. */
@@ -34,7 +36,8 @@ const DESCRIPTION_PREVIEW_LINES = 4;
 /** Share action on the Products table — previews a customer-facing catalogue card built only from
  *  whitelisted fields (see toCustomerProduct), then shares it via WhatsApp, the device share sheet
  *  (PDF file), or a PDF download. Purchase price, dealer, serials and stock info never appear. */
-const ProductShareModal = ({ product, onClose, canEditImage, onImageChange }: ProductShareModalProps) => {
+const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiBase = "/products" }: ProductShareModalProps) => {
+  const itemLabel = apiBase === "/software" ? "Software" : "Product";
   const [isDownloading, setIsDownloading] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
   const baseProduct = useMemo(() => toCustomerProduct(product), [product]);
@@ -54,7 +57,7 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange }: Pr
   const debouncedPdfPrice = useDebounce(pdfPrice, 500);
 
   // Same per-photo cache ProductImageUpload renders from — the blobs are attached to native shares.
-  const { blobs: photoBlobs } = useProductImages(product.id, product.images);
+  const { blobs: photoBlobs } = useProductImages(product.id, product.images, apiBase);
   const photoKey = (product.images ?? []).map((img) => img.id).join(",");
 
   const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
@@ -66,8 +69,8 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange }: Pr
   // so the PDF has to be ready before the click rather than downloaded inside the handler. Keyed on
   // the photo and share price too, so the shared PDF always matches the preview.
   const { data: prefetchedPdf } = useQuery({
-    queryKey: ["product-share-pdf", product.id, product.updatedAt, photoKey, debouncedPdfPrice],
-    queryFn: async () => (await productService.downloadProductSharePdf(product.id, debouncedPdfPrice)).data,
+    queryKey: ["product-share-pdf", apiBase, product.id, product.updatedAt, photoKey, debouncedPdfPrice],
+    queryFn: async () => (await productService.downloadProductSharePdf(product.id, debouncedPdfPrice, apiBase)).data,
     enabled: canShareFiles && !isPriceInvalid,
     staleTime: 60_000,
   });
@@ -75,7 +78,7 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange }: Pr
   // Reuse the prefetched PDF only when it was built with the price currently on screen.
   const getPdfBlob = async () =>
     new Blob(
-      [prefetchedPdf && debouncedPdfPrice === pdfPrice ? prefetchedPdf : (await productService.downloadProductSharePdf(product.id, pdfPrice)).data],
+      [prefetchedPdf && debouncedPdfPrice === pdfPrice ? prefetchedPdf : (await productService.downloadProductSharePdf(product.id, pdfPrice, apiBase)).data],
       { type: "application/pdf" }
     );
 
@@ -87,9 +90,9 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange }: Pr
     setIsDownloading(true);
     try {
       downloadBlob(await getPdfBlob(), productShareFileName(cp));
-      toast.success("Product PDF downloaded");
+      toast.success(`${itemLabel} PDF downloaded`);
     } catch (err) {
-      toast.error(await getBlobErrorMessage(err, "Failed to download product PDF"));
+      toast.error(await getBlobErrorMessage(err, `Failed to download ${itemLabel.toLowerCase()} PDF`));
     } finally {
       setIsDownloading(false);
     }
@@ -107,7 +110,7 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange }: Pr
       const files = photos.length && navigator.canShare?.({ files: [...photos, pdf] }) ? [...photos, pdf] : [pdf];
       await shareFile(files, { title: `${cp.name} — ${SHARE_COMPANY_NAME}`, text: buildProductShareMessage(cp) });
     } catch (err) {
-      toast.error(await getBlobErrorMessage(err, "Failed to share product"));
+      toast.error(await getBlobErrorMessage(err, `Failed to share ${itemLabel.toLowerCase()}`));
     } finally {
       setIsSharing(false);
     }
@@ -122,7 +125,7 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange }: Pr
         <div className="flex items-center justify-between px-5 py-3 border-b border-slate-200">
           <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
             <Share2 className="h-4 w-4 text-[#3d6fe0]" />
-            Share Product
+            Share {itemLabel}
           </h3>
           <button
             type="button"
@@ -201,6 +204,7 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange }: Pr
                   productName={cp.name}
                   canEdit={canEditImage}
                   onChange={onImageChange}
+                  apiBase={apiBase}
                   frameClassName="aspect-[4/3]"
                 />
               </div>

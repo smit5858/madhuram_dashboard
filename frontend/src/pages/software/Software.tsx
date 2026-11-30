@@ -3,10 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import toast from "react-hot-toast";
 import { Field, Form, Formik, useFormikContext, type FormikHelpers } from "formik";
-import { AppWindow, Search as SearchIcon, Plus, Edit2, Trash2, XCircle, RotateCcw, AlertTriangle, Lock } from "lucide-react";
+import { AppWindow, Search as SearchIcon, Plus, Edit2, Trash2, XCircle, RotateCcw, AlertTriangle, Lock, Share2 } from "lucide-react";
 import { useDebounce } from "@/hook/useDebounce";
 import { type RootState } from "../../store/store";
 import FormikInput from "@/shared/components/formik-fields/FormikInput";
+import ProductShareModal from "@/pages/products/components/ProductShareModal";
 import type { ProductData } from "../../services/product.service";
 import softwareService, { type SoftwareFilters, type UpdateSoftwarePayload } from "../../services/software.service";
 import { softwareFormSchema } from "@/validation/product.validation";
@@ -74,6 +75,8 @@ const Software = () => {
   const [pageSize, setPageSize] = useState(10);
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [selected, setSelected] = useState<ProductData | null>(null);
+  // Share → customer catalogue card modal (same as Products); null when closed.
+  const [shareItem, setShareItem] = useState<ProductData | null>(null);
 
   const queryFilters = useMemo<SoftwareFilters>(
     // Leaves out "Other"/quick-add rows created from the Sells form — not real catalog items.
@@ -313,6 +316,16 @@ const Software = () => {
                     </td>
                     <td className="px-4 py-3.5 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
+                        {item.isActive && (
+                          <button
+                            type="button"
+                            onClick={() => setShareItem(item)}
+                            title="Share Software"
+                            className="rounded p-1 text-emerald-600 hover:bg-emerald-50 transition"
+                          >
+                            <Share2 className="h-4 w-4" />
+                          </button>
+                        )}
                         {pagePermission.canUpdate && (
                           <button
                             type="button"
@@ -389,6 +402,16 @@ const Software = () => {
           </div>
         )}
       </div>
+
+      {shareItem && (
+        <ProductShareModal
+          product={shareItem}
+          apiBase="/software"
+          canEditImage={pagePermission.canUpdate}
+          onImageChange={(images) => setShareItem((p) => (p ? { ...p, images, hasImage: images.length > 0 } : p))}
+          onClose={() => setShareItem(null)}
+        />
+      )}
 
       {/* CREATE / EDIT MODAL */}
       {isFormModalOpen && (

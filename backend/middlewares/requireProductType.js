@@ -3,10 +3,10 @@ const { Product } = require("../models");
 // Scopes a product route group (e.g. /software) to a single product type, so a permission on
 // that route can't be used to read or change products of other types.
 // - Routes with :id: 404 unless the product exists and has this type.
-// - POST: forces body.productType to this type.
+// - POST without :id (create): forces body.productType to this type.
 module.exports = (productType) => async (req, res, next) => {
   try {
-    if (req.method === "POST") {
+    if (req.method === "POST" && req.params.id === undefined) {
       req.body = { ...(req.body || {}), productType };
       return next();
     }
