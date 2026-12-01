@@ -11,8 +11,9 @@ import WhatsAppWebModal from "./WhatsAppWebModal";
 type Phase = "idle" | "preparing" | "ready";
 
 // "Share on WhatsApp" for an After Service message.
-//  - Computer: opens the WhatsApp Web helper (message prefilled via web.whatsapp.com, photos added by
-//    paste/drag — another site can't attach files to WhatsApp Web).
+//  - Computer: opens WhatsApp's click-to-chat link (it asks Desktop app or WhatsApp Web, then you
+//    pick the customer; message prefilled). Photos can't travel in the link, so a helper window
+//    offers Copy (→ Ctrl+V) / Download for them.
 //  - Phone: device share sheet with the photos + message → tap WhatsApp → pick the customer. Text-only
 //    messages open WhatsApp directly. Files are downloaded on the first tap and cached; browsers only
 //    allow the share sheet within a few seconds of a tap, so a slow download turns the button into
@@ -42,7 +43,10 @@ const AfterServiceShareButton = ({ entry, size = "md" }: { entry: AfterServiceDa
 
   const handleClick = async () => {
     if (!isMobileDevice()) {
-      setWebOpen(true);
+      // WhatsApp's click-to-chat page: choose Desktop app or WhatsApp Web, then the customer. The
+      // link can only carry text, so a message with files also opens the "add photos" helper.
+      openWhatsAppText();
+      if (entry.files.length > 0) setWebOpen(true);
       return;
     }
     if (shareable.length === 0 || !canShareFiles) {

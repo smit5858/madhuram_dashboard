@@ -13,12 +13,11 @@ export const isShareSheetFile = (file: Pick<AfterServiceFileData, "extension">) 
 export const buildAfterServiceMessage = (entry: Pick<AfterServiceData, "title" | "description">): string =>
   [`*${entry.title}*`, entry.description?.trim() || null].filter(Boolean).join("\n\n");
 
-/** Opens WhatsApp with the text filled in and lets the user pick the chat there (no phone number).
- *  api.whatsapp.com/send rather than wa.me for the encoding reason in courierShare.ts. */
+/** WhatsApp click-to-chat with the text filled in and no phone number: on a computer WhatsApp asks
+ *  "Desktop app or WhatsApp Web", then the customer is picked there; on a phone it opens the app.
+ *  api.whatsapp.com/send is what wa.me redirects to — used directly because wa.me's redirect garbles
+ *  emoji/Gujarati text (see courierShare.ts). */
 export const getWhatsAppTextUrl = (text: string): string => `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
-
-/** Same, but straight into WhatsApp Web (desktop) — the customer is picked there. */
-export const getWhatsAppWebUrl = (text: string): string => `https://web.whatsapp.com/send?text=${encodeURIComponent(text)}`;
 
 /** Phones/tablets use the device share sheet; computers use WhatsApp Web. */
 export const isMobileDevice = (): boolean => {
