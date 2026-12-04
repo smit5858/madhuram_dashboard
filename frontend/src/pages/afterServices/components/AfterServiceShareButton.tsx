@@ -4,18 +4,19 @@ import toast from "react-hot-toast";
 import { Loader2, MessageCircle } from "lucide-react";
 import type { AfterServiceData } from "@/services/afterService.service";
 import { canShareFiles, getBlobErrorMessage, shareFile } from "@/shared/utils/fileShare";
-import { buildAfterServiceMessage, getWhatsAppTextUrl, isMobileDevice, isShareSheetFile } from "@/shared/utils/afterServiceShare";
+import { buildAfterServiceMessage, copyMessageIfDropped, getWhatsAppTextUrl, isMobileDevice, isShareSheetFile } from "@/shared/utils/afterServiceShare";
 import { afterServiceShareFilesQuery } from "./afterServiceShareFiles";
 import WhatsAppWebModal from "./WhatsAppWebModal";
 
 type Phase = "idle" | "preparing" | "ready";
 
 // "Share on WhatsApp" for an After Service message.
-//  - Computer: opens WhatsApp's click-to-chat link (it asks Desktop app or WhatsApp Web, then you
-//    pick the customer; message prefilled). Photos can't travel in the link, so a helper window
-//    offers Copy (→ Ctrl+V) / Download for them.
-//  - Phone: device share sheet with the photos + message → tap WhatsApp → pick the customer. Text-only
-//    messages open WhatsApp directly. Files are downloaded on the first tap and cached; browsers only
+//  - Files + a browser with file sharing (Chrome/Edge on Windows, Chrome on Android, Safari on
+//    iPhone): the device share sheet gets the files + message → pick WhatsApp (WhatsApp Desktop on a
+//    PC) → pick the customer. Nothing has to be downloaded by hand.
+//  - Computer without file sharing: WhatsApp's click-to-chat link (message prefilled) plus a helper
+//    window to Copy (→ Ctrl+V) / Download the files.
+//  - Text-only messages open WhatsApp directly. Files are downloaded on the first tap and cached; browsers only
 //    allow the share sheet within a few seconds of a tap, so a slow download turns the button into
 //    "Tap again to share".
 const AfterServiceShareButton = ({ entry, size = "md" }: { entry: AfterServiceData; size?: "sm" | "md" }) => {
@@ -34,17 +35,25 @@ const AfterServiceShareButton = ({ entry, size = "md" }: { entry: AfterServiceDa
     const payload = { title: entry.title, text: message };
     if (!navigator.canShare?.({ files: fileList, ...payload })) {
       openWhatsAppText();
+      if (!isMobileDevice()) {
+        setWebOpen(true); // PC: fall back to the Copy / Download helper
+        return;
+      }
       toast("This device can't attach these files — sent the message only.", { icon: "ℹ️" });
       return;
     }
-    await shareFile(fileList, payload);
+    // WhatsApp drops the text when a PDF is attached — copy it first (needs the tap's activation).
+    const copied = await copyMessageIfDropped(fileList, message);
+    const sent = await shareFile(fileList, payload);
+    const pasteHint = isMobileDevice() ? "Long-press the chat box and tap Paste." : "Press Ctrl+V in the chat.";
+    if (sent && copied) toast(`WhatsApp doesn't send text with PDFs — the description is copied. ${pasteHint}`, { icon: "📋", duration: 8000 });
     if (skipped > 0) toast(`${skipped} file${skipped > 1 ? "s" : ""} (firmware/zip/Office) can't be shared from the browser — attach from the details page.`, { icon: "📎" });
   };
 
   const handleClick = async () => {
-    if (!isMobileDevice()) {
-      // WhatsApp's click-to-chat page: choose Desktop app or WhatsApp Web, then the customer. The
-      // link can only carry text, so a message with files also opens the "add photos" helper.
+    if (!isMobileDevice() && (shareable.length === 0 || !canShareFiles)) {
+      // No file sharing in this browser: WhatsApp's click-to-chat page (text only) plus the helper
+      // window for the files.
       openWhatsAppText();
       if (entry.files.length > 0) setWebOpen(true);
       return;
@@ -85,6 +94,9 @@ const AfterServiceShareButton = ({ entry, size = "md" }: { entry: AfterServiceDa
       <button
         type="button"
         onClick={handleClick}
+        onMouseEnter={() => {
+          if (canShareFiles && shareable.length > 0) loadFiles().catch(() => undefined);
+        }}
         disabled={phase === "preparing"}
         title="Share on WhatsApp"
         className={`inline-flex items-center justify-center gap-1.5 rounded-lg font-semibold text-white transition disabled:opacity-60 ${

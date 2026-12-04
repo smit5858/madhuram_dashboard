@@ -4,23 +4,9 @@ import toast from "react-hot-toast";
 import { Check, Copy, Download, ExternalLink, Loader2, MessageCircle, Share2, XCircle } from "lucide-react";
 import type { AfterServiceData } from "@/services/afterService.service";
 import { canShareFiles, downloadBlob, shareFile } from "@/shared/utils/fileShare";
-import { buildAfterServiceMessage, getWhatsAppTextUrl, isShareSheetFile } from "@/shared/utils/afterServiceShare";
+import { buildAfterServiceMessage, copyMessageIfDropped, copyText, getWhatsAppTextUrl, isShareSheetFile } from "@/shared/utils/afterServiceShare";
 import FileTypeIcon from "./FileTypeIcon";
 import { afterServiceShareFilesQuery } from "./afterServiceShareFiles";
-
-/** Text copy with an execCommand fallback for plain-http (non-secure) origins. */
-const copyText = async (text: string) => {
-  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.style.position = "fixed";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.select();
-  const ok = document.execCommand("copy");
-  ta.remove();
-  if (!ok) throw new Error("Copy failed");
-};
 
 /** Images go on the clipboard as PNG (the only image type browsers reliably allow writing). */
 const copyImageToClipboard = async (file: File) => {
@@ -84,7 +70,11 @@ const WhatsAppWebModal = ({ entry, onClose }: { entry: AfterServiceData; onClose
   const shareable = previews.filter((p) => isShareSheetFile(p.meta)).map((p) => p.file);
   const useShareSheet = async () => {
     try {
-      if (await shareFile(shareable, { title: entry.title, text: message })) onClose();
+      const copied = await copyMessageIfDropped(shareable, message);
+      if (await shareFile(shareable, { title: entry.title, text: message })) {
+        if (copied) toast("WhatsApp doesn't send text with PDFs — the description is copied, paste it in the chat (Ctrl+V).", { icon: "📋", duration: 8000 });
+        onClose();
+      }
     } catch {
       toast.error("This computer's share menu can't send these files");
     }

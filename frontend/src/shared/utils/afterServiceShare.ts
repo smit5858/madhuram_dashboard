@@ -25,3 +25,33 @@ export const isMobileDevice = (): boolean => {
   if (typeof uaData?.mobile === "boolean") return uaData.mobile;
   return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 };
+
+/** Text copy with an execCommand fallback for plain-http (non-secure) origins. */
+export const copyText = async (text: string): Promise<void> => {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  const ok = document.execCommand("copy");
+  ta.remove();
+  if (!ok) throw new Error("Copy failed");
+};
+
+/** WhatsApp only keeps share-sheet text as a caption on photos/videos — with a PDF (or any other
+ *  document) in the share it silently drops the text. */
+export const shareDropsText = (files: File[]): boolean => files.some((f) => !f.type.startsWith("image/") && !f.type.startsWith("video/"));
+
+/** Copies the message before a share that WhatsApp would strip the text from, so it can be pasted
+ *  into the chat. Must run while the tap's user activation is still live. Resolves true if copied. */
+export const copyMessageIfDropped = async (files: File[], message: string): Promise<boolean> => {
+  if (!shareDropsText(files)) return false;
+  try {
+    await copyText(message);
+    return true;
+  } catch {
+    return false;
+  }
+};
