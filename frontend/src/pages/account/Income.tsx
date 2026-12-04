@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
+import { Link, useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import { Field, Form, Formik, useFormikContext, type FormikProps } from "formik";
 import { Eye, Edit2, Trash2, Plus, RotateCcw, Loader2, Search as SearchIcon, CheckCircle2 } from "lucide-react";
@@ -63,8 +64,14 @@ const FilterSync = ({
 
 const Income = () => {
   const queryClient = useQueryClient();
-  const { permissions, role } = useSelector((state: RootState) => state.auth);
+  const { permissions, role, allowedRoutes } = useSelector((state: RootState) => state.auth);
   const isAdmin = role === "Admin";
+  // Customer Ledger is guarded by read on /sells OR /account/debited (see appRouting.tsx), so
+  // only link the name when the user can actually open that page.
+  const canOpenLedger = useMemo(
+    () => (allowedRoutes ?? []).some((r) => ["/sells", "/account/debited"].includes(r.path.toLowerCase())),
+    [allowedRoutes]
+  );
 
   const pagePermission = useMemo(() => {
     const fallback = { canRead: false, canCreate: false, canUpdate: false, canDelete: false };
@@ -78,8 +85,38 @@ const Income = () => {
 
   // Defaults to today's records: the date pickers start on today, and Reset goes back to today.
   const [today] = useState(getTodayISODate);
-  const [appliedFilters, setAppliedFilters] = useState<IncomeFilters>({ startDate: today, endDate: today });
+  const defaultFilterValues: IncomeFilterValues = { search: "", paymentMethod: "", status: "", startDate: today, endDate: today };
+
+  // Filters are mirrored into the URL query string so they survive leaving the page (e.g. opening
+  // a customer's debited account from the list) and coming back with the browser's Back button.
+  // A date param is only written when it differs from today; an empty value means "cleared".
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [initialFilterValues] = useState<IncomeFilterValues>(() => ({
+    search: searchParams.get("search") ?? "",
+    paymentMethod: (searchParams.get("paymentMethod") ?? "") as IncomeFilterValues["paymentMethod"],
+    status: (searchParams.get("status") ?? "") as IncomeFilterValues["status"],
+    startDate: searchParams.has("startDate") ? searchParams.get("startDate") ?? "" : today,
+    endDate: searchParams.has("endDate") ? searchParams.get("endDate") ?? "" : today,
+  }));
+  const [appliedFilters, setAppliedFilters] = useState<IncomeFilters>(() => ({
+    search: initialFilterValues.search || undefined,
+    paymentMethod: (initialFilterValues.paymentMethod || undefined) as IncomeFilters["paymentMethod"],
+    status: (initialFilterValues.status || undefined) as IncomeFilters["status"],
+    startDate: initialFilterValues.startDate || undefined,
+    endDate: initialFilterValues.endDate || undefined,
+  }));
   const filterFormRef = useRef<FormikProps<IncomeFilterValues>>(null);
+
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (appliedFilters.search) next.set("search", appliedFilters.search);
+    if (appliedFilters.paymentMethod) next.set("paymentMethod", appliedFilters.paymentMethod);
+    if (appliedFilters.status) next.set("status", appliedFilters.status);
+    if (appliedFilters.startDate !== today) next.set("startDate", appliedFilters.startDate ?? "");
+    if (appliedFilters.endDate !== today) next.set("endDate", appliedFilters.endDate ?? "");
+    if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appliedFilters]);
 
   const [viewEntry, setViewEntry] = useState<IncomeEntryData | null>(null);
   const [editEntry, setEditEntry] = useState<IncomeEntryData | null>(null);
@@ -174,7 +211,8 @@ const Income = () => {
   );
 
   const handleReset = () => {
-    filterFormRef.current?.resetForm();
+    // Explicit values: the form's initialValues may have come from the URL, not the defaults.
+    filterFormRef.current?.resetForm({ values: defaultFilterValues });
     setAppliedFilters({ startDate: today, endDate: today });
   };
 
@@ -194,7 +232,7 @@ const Income = () => {
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm flex items-center justify-between text-xs">
           <Formik
             innerRef={filterFormRef}
-            initialValues={{ search: "", paymentMethod: "", status: "", startDate: today, endDate: today } as IncomeFilterValues}
+            initialValues={initialFilterValues}
             validate={(values) => {
               const result = incomeFilterSchema.safeParse(values);
               return result.success ? {} : { search: result.error.issues[0]?.message };
@@ -318,7 +356,19 @@ const Income = () => {
                 {incomeList.map((entry, idx) => (
                   <tr key={entry.id} className="hover:bg-gray-50">
                     <td className="px-4 py-3 whitespace-nowrap text-gray-500">{idx + 1}</td>
-                    <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">{entry.customerName}</td>
+                    <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">
+                      {canOpenLedger && entry.hasDebitedAccount && entry.customerId ? (
+                        <Link
+                          to={`/customers/${entry.customerId}/ledger`}
+                          className="text-[#3d6fe0] hover:underline"
+                          title="Open Customer Account"
+                        >
+                          {entry.customerName}
+                        </Link>
+                      ) : (
+                        entry.customerName
+                      )}
+                    </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <div className="text-gray-800 max-w-50 truncate" title={entry.productName || "—"}>
                         {entry.productName || "—"}

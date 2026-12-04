@@ -158,6 +158,26 @@ const attachPaymentSummary = async (rows) => {
 };
 
 /**
+ * Attaches a read-only `hasDebitedAccount` flag to each INCOME row whose customer has at least one
+ * Customer Ledger entry, so the Income list can link the customer name to their ledger / debited
+ * account page (/customers/:id/ledger). Rows without a customerId (manual walk-ins) are skipped.
+ */
+const attachHasDebitedAccount = async (rows) => {
+  const list = (Array.isArray(rows) ? rows : [rows]).filter((r) => r.customerId);
+  const customerIds = [...new Set(list.map((r) => r.customerId))];
+  if (customerIds.length === 0) return;
+
+  const withLedger = await CustomerLedgerEntry.findAll({
+    where: { customerId: customerIds },
+    attributes: ["customerId"],
+    group: ["customerId"],
+    raw: true,
+  });
+  const hasLedger = new Set(withLedger.map((e) => e.customerId));
+  for (const r of list) r.dataValues.hasDebitedAccount = hasLedger.has(r.customerId);
+};
+
+/**
  * Attaches the linked Outgoing Courier's status (Courier.status, e.g. "Pending", "Out for
  * Delivery", "Done") to each courier-linked INCOME row as a read-only `courierStatus` field, for
  * the Income list's "Courier" column. Same loose referenceType/referenceId lookup pattern as
@@ -298,6 +318,7 @@ exports.getIncomeEntries = async (req, res) => {
     await attachSaleProducts(rows);
     await attachBankPayments(rows);
     await attachPaymentSummary(rows);
+    await attachHasDebitedAccount(rows);
 
     return res.status(200).json({
       success: true,
@@ -421,6 +442,7 @@ exports.getIncomeById = async (req, res) => {
     await attachSaleProducts(entry);
     await attachBankPayments(entry);
     await attachPaymentSummary(entry);
+    await attachHasDebitedAccount(entry);
     return res.status(200).json({ success: true, data: entry });
   } catch (err) {
     return errorResponse(res, err);
