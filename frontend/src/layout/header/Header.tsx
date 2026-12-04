@@ -9,7 +9,6 @@ import saleService from "@/services/sells.service";
 import courierService from "@/services/courier.service";
 import incomeService from "@/services/income.service";
 import expenseService from "@/services/expense.service";
-import NotificationBell from "@/shared/components/NotificationBell";
 import UpdateBalanceModal from "@/pages/account/components/UpdateBalanceModal";
 
 const Header = () => {
@@ -180,7 +179,6 @@ const Header = () => {
                             <Wallet className="h-3.5 w-3.5" /> Update Balance
                         </button>
                     )}
-                    <NotificationBell />
                 </div>
             </div>
             {showBalanceModal && <UpdateBalanceModal onClose={() => setShowBalanceModal(false)} />}

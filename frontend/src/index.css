@@ -44,7 +44,20 @@ section {
 }
 
 .sidebar-main {
-  border-right: 1px solid #e0e0e0;
+  border-right: none;
+}
+
+/* Slim, subtle scrollbar for the sidebar menu */
+.sidebar-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(15, 23, 42, 0.12) transparent;
+}
+.sidebar-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.12);
+  border-radius: 9999px;
 }
 
 .header {
