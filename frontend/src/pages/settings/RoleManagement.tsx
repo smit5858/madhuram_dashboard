@@ -11,6 +11,11 @@ import userService, { type UserData } from "../../services/user.service";
 import FormikInput from "../../shared/components/formik-fields/FormikInput";
 import { roleSchema, type RoleFormValues } from "../../validation/role.validation";
 
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 /** Combined Create/Edit modal for a role. Role Management only manages the role record itself
  *  (name, active/inactive) — permission configuration stays in Settings → Route Setting. */
 const RoleEditModal = ({ role, onClose }: { role: RoleData | null; onClose: () => void }) => {
@@ -26,7 +31,7 @@ const RoleEditModal = ({ role, onClose }: { role: RoleData | null; onClose: () =
             queryClient.invalidateQueries({ queryKey: ["roles"] });
             onClose();
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to save role");
         },
     });
@@ -158,7 +163,7 @@ const AssignRoleModal = ({ role, onClose }: { role: RoleData; onClose: () => voi
             queryClient.invalidateQueries({ queryKey: ["roles"] });
             onClose();
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to assign role");
         },
     });
@@ -275,7 +280,7 @@ const RoleManagement = () => {
             queryClient.invalidateQueries({ queryKey: ["roles"] });
             setDeletingRole(null);
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to delete role");
         },
     });

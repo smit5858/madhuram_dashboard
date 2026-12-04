@@ -38,6 +38,11 @@ import {
   type UserFilterValues,
 } from "@/validation/user.validation";
 
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 interface UserFormValues {
   name: string;
   email: string;
@@ -156,7 +161,7 @@ const Users = () => {
       queryClient.invalidateQueries({ queryKey: ["users"] });
       closeFormModal();
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to create user");
     },
   });
@@ -170,7 +175,7 @@ const Users = () => {
       queryClient.invalidateQueries({ queryKey: ["users"] });
       closeFormModal();
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to update user");
     },
   });
@@ -183,7 +188,7 @@ const Users = () => {
       queryClient.invalidateQueries({ queryKey: ["users"] });
       setDeleteTarget(null);
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to delete user");
     },
   });
@@ -198,7 +203,7 @@ const Users = () => {
       );
       queryClient.invalidateQueries({ queryKey: ["users"] });
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to update user status");
     },
   });
@@ -422,7 +427,7 @@ const Users = () => {
           <div className="flex h-64 flex-col items-center justify-center text-rose-500 gap-2 px-6 text-center">
             <AlertTriangle className="h-8 w-8" />
             <p className="text-sm font-semibold">
-              {(error as any)?.response?.data?.message || (error as any)?.message || "Failed to load users"}
+              {(error as ApiErrorLike | null)?.response?.data?.message || (error as ApiErrorLike | null)?.message || "Failed to load users"}
             </p>
           </div>
         ) : usersList.length === 0 ? (

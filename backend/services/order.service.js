@@ -1,11 +1,12 @@
 const { Op } = require("sequelize");
 const dayjs = require("dayjs");
 const sequelize = require("../config/db");
-const { Sale, SaleItem, Product, Stock, StockMovement, SerialUnit, Customer, Courier, Payment, SaleBankAccount, CustomerLedgerEntry } = require("../models");
+const { Sale, SaleItem, Product, Stock, StockMovement, SerialUnit, Customer, Courier, Payment, SaleBankAccount, CustomerLedgerEntry, AccountEntry, SaleCancellationLog } = require("../models");
 const inventoryService = require("./inventory.service");
 const { notify } = require("./notification.service");
-const { createIncomeForSale, removeIncomeForSale } = require("./incomeSync.service");
+const { createIncomeForSale, removeIncomeForSale, removeIncomeForCourier } = require("./incomeSync.service");
 const { recalculateDay } = require("./dailyBalance.service");
+const { getBusinessDate } = require("../helper/businessDate");
 const customerLedgerService = require("./customerLedger.service");
 const { recalculateCourierChargeForDates } = require("./courierCharge.service");
 
@@ -560,7 +561,8 @@ const createOrder = async ({
         fulfillmentStatus: "PENDING",
         status: "PENDING",
         notes: notes || null,
-        saleDate: saleDate || dayjs().format("YYYY-MM-DD"),
+        // Defaults to the business day: after 6 PM → next day, Saturday after 6 PM → Monday.
+        saleDate: saleDate || getBusinessDate(),
         createdBy: userId,
         leadId: leadId || null,
         to: to || "Madhuram Motor",
@@ -993,94 +995,465 @@ const applyReturn = async ({ item, quantity, userId, reason, defective, serialNu
 
   item.returnedQuantity += quantity;
   await item.save({ transaction: t });
+  await inventoryService.refreshSerialReview([item.id], { transaction: t });
 };
 
-// Cancels an order. Handles every line item regardless of fulfillment progress: releases (or,
-// if `defective`, writes off) any still-reserved/backordered remainder, and returns (or writes
-// off) any portion already shipped, then marks the whole order CANCELLED.
-const cancelOrder = async ({ saleId, userId, reason, defective }) => {
+// ---------------------------------------------------------------------------------------------
+// Sale cancellation
+// ---------------------------------------------------------------------------------------------
+
+// No external courier API is integrated — every courier record is managed in-app only. If one is
+// added later, call its cancel endpoint AFTER cancelOrder's transaction commits and report
+// SUCCESS/FAILED here; the DB cancel must never be rolled back because of it.
+const EXTERNAL_COURIER_CANCEL_STATUS = "NOT_APPLICABLE";
+
+const round2 = (value) => Math.round((parseFloat(value) || 0) * 100) / 100;
+
+// Money the customer has actually paid and not yet been refunded for this sale. Refunds are
+// tracked only on Sale.refundedAmount (see returnItem), never as Payment rows.
+const getNetPaidAmount = async (sale, { transaction } = {}) => {
+  const collected = (await Payment.sum("amount", { where: { saleId: sale.id }, transaction })) || 0;
+  return round2(Math.max(0, collected - (parseFloat(sale.refundedAmount) || 0)));
+};
+
+const isPhysicalProduct = (product) =>
+  !!product && product.productType !== "SOFTWARE" && !inventoryService.isNonInventoryProduct(product);
+
+// Lines of a sale grouped by product, ignoring lines that were already cancelled individually
+// (their stock was handled by cancelOrderItem at the time).
+const groupActiveLinesByProduct = (items) => {
+  const groups = new Map();
+  for (const item of items) {
+    if (item.fulfillmentStatus === "CANCELLED") continue;
+    if (!groups.has(item.productId)) groups.set(item.productId, []);
+    groups.get(item.productId).push(item);
+  }
+  return groups;
+};
+
+const sumLines = (lines) =>
+  lines.reduce(
+    (acc, line) => {
+      acc.allocated += line.allocatedQuantity || 0;
+      acc.netFulfilled += Math.max(0, (line.fulfilledQuantity || 0) - (line.returnedQuantity || 0));
+      return acc;
+    },
+    { allocated: 0, netFulfilled: 0 }
+  );
+
+// Read-only impact summary shown in the Cancel Sale modal before the user confirms. Uses the same
+// rules as cancelOrder below, so the numbers shown are the numbers applied.
+const getCancelPreview = async ({ saleId }) => {
+  const sale = await Sale.findByPk(saleId);
+  if (!sale) {
+    const err = new Error("Sale not found");
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const items = await SaleItem.findAll({ where: { saleId: sale.id } });
+  const groups = groupActiveLinesByProduct(items);
+  const products = groups.size ? await Product.findAll({ where: { id: { [Op.in]: [...groups.keys()] } } }) : [];
+  const productById = new Map(products.map((p) => [p.id, p]));
+
+  let restockUnits = 0;
+  let writeOffUnits = 0;
+  let skippedProducts = 0;
+  for (const [productId, lines] of groups) {
+    const product = productById.get(productId);
+    if (!product) {
+      skippedProducts += 1;
+      continue;
+    }
+    if (!isPhysicalProduct(product)) continue;
+    const { allocated, netFulfilled } = sumLines(lines);
+    // Restock: reserved units are released and shipped units come back — every unit is available again.
+    restockUnits += allocated + netFulfilled;
+    // Write-off: only the still-reserved (unshipped) units leave stock; shipped ones are already gone.
+    writeOffUnits += allocated;
+  }
+
+  const courierCount = await Courier.count({ where: { saleId: sale.id } });
+  const saleIncome = await AccountEntry.findAll({ where: { referenceType: "sale", referenceId: sale.id }, attributes: ["amount"] });
+  const saleDebit = await CustomerLedgerEntry.findOne({ where: { saleId: sale.id, type: "SALE" }, attributes: ["amount"] });
+  const paidAmount = await getNetPaidAmount(sale);
+
+  return {
+    saleId: sale.id,
+    status: sale.status,
+    courierCount,
+    incomeAmount: round2(saleIncome.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0)),
+    receivableAmount: round2(saleDebit ? Math.abs(parseFloat(saleDebit.amount) || 0) : 0),
+    paidAmount,
+    hasCustomer: !!sale.customerId,
+    restockUnits,
+    writeOffUnits,
+    skippedProducts,
+  };
+};
+
+// Stock side of a cancel for one stock-tracked (NON_SERIAL / HARDWARE_ORDER_BASED) product.
+// Restock: release the reservation and put shipped units back on hand. Write-off: release the
+// reservation AND remove those unshipped units from on-hand stock; shipped units already left.
+// Uses increment (an atomic UPDATE ... SET quantity = quantity + n) on the row-locked Stock row.
+const cancelStockTrackedProduct = async ({ product, lines, restock, sale, userId, note }, { transaction: t }) => {
+  const { allocated, netFulfilled } = sumLines(lines);
+  const [stock] = await Stock.findOrCreate({
+    where: { productId: product.id },
+    defaults: { productId: product.id, quantity: 0, reserved: 0 },
+    transaction: t,
+    lock: t.LOCK.UPDATE,
+  });
+
+  const reservedDelta = -Math.min(allocated, stock.reserved);
+  const quantityDelta = restock ? netFulfilled : -Math.min(allocated, stock.quantity);
+  const before = { quantity: stock.quantity, reserved: stock.reserved };
+  const after = { quantity: before.quantity + quantityDelta, reserved: before.reserved + reservedDelta };
+  const type = restock ? "SALE_CANCEL_RESTOCK" : "SALE_CANCEL_WRITEOFF";
+
+  if (quantityDelta !== 0 || reservedDelta !== 0) {
+    await stock.increment({ quantity: quantityDelta, reserved: reservedDelta }, { transaction: t });
+    await StockMovement.create(
+      {
+        productId: product.id,
+        type,
+        quantity: quantityDelta,
+        reservedDelta,
+        quantityBefore: before.quantity,
+        quantityAfter: after.quantity,
+        referenceType: "sale",
+        referenceId: sale.id,
+        createdBy: userId,
+        notes: note,
+      },
+      { transaction: t }
+    );
+  }
+
+  return {
+    productId: product.id,
+    name: product.name,
+    productType: product.productType,
+    type,
+    before: before.quantity,
+    after: after.quantity,
+    reservedBefore: before.reserved,
+    reservedAfter: after.reserved,
+    restockedQty: restock ? netFulfilled : 0,
+    releasedQty: -reservedDelta,
+    writtenOffQty: restock ? 0 : -quantityDelta,
+  };
+};
+
+// Stock side of a cancel for one SERIALIZED product. Restock: every unit held by the sale's lines
+// (RESERVED or SOLD) goes straight back to AVAILABLE and loses its sale link. Write-off: the
+// still-reserved (unshipped) units become DAMAGED (keeping saleItemId for lineage); units already
+// shipped stay SOLD. A line's count-only claim with no serial picked yet simply lapses once the
+// line is CANCELLED (see inventory.service.js#getUnassignedSerialLines).
+const cancelSerializedProduct = async ({ product, lines, restock, sale, userId, note }, { transaction: t }) => {
+  const { allocated, netFulfilled } = sumLines(lines);
+  const saleItemIds = lines.map((l) => l.id);
+  const availableBefore = await SerialUnit.count({ where: { productId: product.id, status: "AVAILABLE" }, transaction: t });
+
+  // Every unit on the sale, auto-picked or confirmed, reserved or sold: restock puts them back on
+  // the shelf, no-restock writes them off (DAMAGED is the written-off status).
+  const units = await SerialUnit.findAll({
+    where: { saleItemId: { [Op.in]: saleItemIds }, status: { [Op.in]: ["RESERVED", "SOLD"] } },
+    order: [["id", "ASC"]],
+    transaction: t,
+    lock: t.LOCK.UPDATE,
+  });
+  const unitIds = units.map((u) => u.id);
+  const type = restock ? "SALE_CANCEL_RESTOCK" : "SALE_CANCEL_WRITEOFF";
+  // Captured before the update below clears it, for the cancellation log.
+  const unitSnapshot = units.map((u) => ({
+    id: u.id,
+    serialNumber: u.serialNumber,
+    status: u.status,
+    saleItemId: u.saleItemId,
+    autoPicked: !!u.autoPicked,
+    autoPickedAt: u.autoPickedAt,
+    autoPickedBy: u.autoPickedBy,
+    confirmedBy: u.confirmedBy,
+    confirmedAt: u.confirmedAt,
+  }));
+
+  if (unitIds.length) {
+    if (restock) {
+      await SerialUnit.update(
+        { status: "AVAILABLE", saleItemId: null, soldAt: null, returnedAt: null, ...inventoryService.CLEAR_PICK_FIELDS },
+        { where: { id: { [Op.in]: unitIds } }, transaction: t }
+      );
+    } else {
+      // Keeps saleItemId for lineage, like every other write-off.
+      await SerialUnit.update(
+        { status: "DAMAGED", notes: note, autoPicked: false },
+        { where: { id: { [Op.in]: unitIds } }, transaction: t }
+      );
+    }
+    await inventoryService.logSerialHistory(
+      units.map((u) => ({
+        serialId: u.id,
+        productId: product.id,
+        saleId: sale.id,
+        saleItemId: u.saleItemId,
+        action: restock ? "CANCEL_RESTOCK" : "CANCEL_WRITEOFF",
+        fromSerial: u.serialNumber,
+        userId: userId || null,
+      })),
+      { transaction: t }
+    );
+  }
+
+  const availableAfter = availableBefore + (restock ? unitIds.length : 0);
+  if (unitIds.length || allocated > 0) {
+    await StockMovement.create(
+      {
+        productId: product.id,
+        type,
+        quantity: 0,
+        reservedDelta: -allocated,
+        quantityBefore: availableBefore,
+        quantityAfter: availableAfter,
+        referenceType: "sale",
+        referenceId: sale.id,
+        createdBy: userId,
+        notes: `${note}${units.length ? ` — serials: ${units.map((u) => u.serialNumber).join(", ")}` : ""}`,
+      },
+      { transaction: t }
+    );
+  }
+
+  return {
+    productId: product.id,
+    name: product.name,
+    productType: product.productType,
+    type,
+    before: availableBefore,
+    after: availableAfter,
+    serialNumbers: units.map((u) => u.serialNumber),
+    units: unitSnapshot,
+    restockedQty: restock ? unitIds.length : 0,
+    writtenOffQty: restock ? 0 : unitIds.length,
+    // Units the line claimed by count only (no serial on record) — nothing to move, the claim lapses.
+    unassignedClaimReleased: Math.max(0, allocated + netFulfilled - unitIds.length),
+  };
+};
+
+// Cancels a whole sale in ONE transaction: stock (restock or write-off), sale status + tracking
+// fields, courier rows (soft-deleted), account entries (removed, with a refund-due credit for any
+// money already paid that the customer ledger doesn't already credit), and an audit log row.
+// Any failure rolls everything back, so stock, status, courier and accounts can never diverge.
+// The sale row is locked FOR UPDATE and its status re-checked inside the transaction, so of two
+// concurrent cancels the second waits for the first and then gets 409.
+const cancelOrder = async ({ saleId, userId, reason, restock, ipAddress }) => {
   const t = await sequelize.transaction();
+  const removedIncomeDates = new Set();
   try {
-    const sale = await Sale.findByPk(saleId, { transaction: t, lock: true });
+    const sale = await Sale.findByPk(saleId, { transaction: t, lock: t.LOCK.UPDATE });
     if (!sale) {
       const err = new Error("Sale not found");
       err.statusCode = 404;
       throw err;
     }
+    if (sale.status === "CANCELLED") {
+      const err = new Error("This sale is already cancelled");
+      err.statusCode = 409;
+      throw err;
+    }
 
-    const items = await SaleItem.findAll({ where: { saleId }, transaction: t, lock: true });
+    const saleLabel = sale.invoiceNumber || `#${sale.id}`;
+    const note = `Sale ${saleLabel} cancelled — ${reason}`;
+
+    // ---- Stock --------------------------------------------------------------------------------
+    const items = await SaleItem.findAll({ where: { saleId: sale.id }, order: [["id", "ASC"]], transaction: t, lock: t.LOCK.UPDATE });
+    const groups = groupActiveLinesByProduct(items);
+    // Products locked in ascending id order (same order every time) to avoid lock-order deadlocks.
+    const products = groups.size
+      ? await Product.findAll({
+          where: { id: { [Op.in]: [...groups.keys()] } },
+          order: [["id", "ASC"]],
+          transaction: t,
+          lock: t.LOCK.UPDATE,
+        })
+      : [];
+    const productById = new Map(products.map((p) => [p.id, p]));
+
+    const itemsSnapshot = items.map((item) => ({
+      saleItemId: item.id,
+      productId: item.productId,
+      name: productById.get(item.productId)?.name || null,
+      qty: item.quantity,
+      price: round2(item.sellingPrice),
+      allocatedQty: item.allocatedQuantity,
+      fulfilledQty: item.fulfilledQuantity,
+      returnedQty: item.returnedQuantity,
+      fulfillmentStatus: item.fulfillmentStatus,
+    }));
+
+    const stockChanges = [];
+    for (const productId of [...groups.keys()].sort((a, b) => a - b)) {
+      const lines = groups.get(productId);
+      const product = productById.get(productId);
+      if (!product) {
+        stockChanges.push({ productId, skipped: true, reason: "product not found" });
+        continue;
+      }
+      if (!isPhysicalProduct(product)) {
+        stockChanges.push({ productId, name: product.name, skipped: true, reason: "not stock-tracked" });
+        continue;
+      }
+      // isActive=false products are still restocked — deactivation only hides them from the catalog.
+      const handler = inventoryService.STOCK_TRACKED_TYPES.includes(product.productType)
+        ? cancelStockTrackedProduct
+        : cancelSerializedProduct;
+      stockChanges.push(await handler({ product, lines, restock, sale, userId, note }, { transaction: t }));
+    }
 
     for (const item of items) {
       if (item.fulfillmentStatus === "CANCELLED") continue;
-
-      const toRelease = item.allocatedQuantity;
-      if (toRelease > 0) {
-        if (defective) {
-          await inventoryService.writeOffReservation(
-            { productId: item.productId, saleItemId: item.id, quantity: toRelease, userId, reason: reason || "Order cancelled — defective" },
-            { transaction: t }
-          );
-        } else {
-          await inventoryService.releaseReservation(
-            { productId: item.productId, saleItemId: item.id, quantity: toRelease, userId, reason: reason || "Order cancelled" },
-            { transaction: t }
-          );
-        }
-      }
-
-      const netFulfilled = item.fulfilledQuantity - item.returnedQuantity;
-      if (netFulfilled > 0) {
-        await applyReturn({ item, quantity: netFulfilled, userId, reason: reason || "Order cancelled", defective }, { transaction: t });
-      }
-
       item.allocatedQuantity = 0;
       item.backorderedQuantity = 0;
+      item.serialShortfall = 0;
       item.fulfillmentStatus = "CANCELLED";
       await item.save({ transaction: t });
     }
 
-    sale.status = "CANCELLED";
-    sale.fulfillmentStatus = "CANCELLED";
-    await sale.save({ transaction: t });
+    // ---- Courier ------------------------------------------------------------------------------
+    // Every courier row of the sale (including already-DONE ones) is marked CANCELLED and
+    // soft-deleted, so it drops out of every courier list, count, pending view and export.
+    const couriers = await Courier.findAll({ where: { saleId: sale.id }, order: [["id", "ASC"]], transaction: t, lock: t.LOCK.UPDATE });
+    const courierSnapshot = couriers.map((c) => ({
+      id: c.id,
+      saleItemId: c.saleItemId,
+      shipmentGroupId: c.shipmentGroupId,
+      trackId: c.trackId,
+      courierName: c.courierName,
+      status: c.status,
+      pending: c.pending,
+      deliveryMode: c.deliveryMode,
+      entryDate: c.entryDate,
+      charge: c.charge,
+    }));
 
-    // A cancelled order no longer represents a real debt — remove its SALE ledger entry so it
-    // stops counting against the customer's pending balance. Any payment already collected is
-    // left untouched (it becomes/stays credit, same as everywhere else in the ledger).
+    // ---- Accounts (snapshot first, then remove) -----------------------------------------------
+    const courierIds = couriers.map((c) => c.id);
+    const incomeEntries = await AccountEntry.findAll({
+      where: {
+        [Op.or]: [
+          { referenceType: "sale", referenceId: sale.id },
+          ...(courierIds.length ? [{ referenceType: "courier", referenceId: { [Op.in]: courierIds }, entryType: "INCOME" }] : []),
+        ],
+      },
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+    const saleDebit = await CustomerLedgerEntry.findOne({ where: { saleId: sale.id, type: "SALE" }, transaction: t, lock: t.LOCK.UPDATE });
+
+    const removedEntries = [
+      ...incomeEntries.map((e) => ({ source: "account_entries", ...e.get({ plain: true }) })),
+      ...(saleDebit ? [{ source: "customer_ledger_entries", ...saleDebit.get({ plain: true }) }] : []),
+    ];
+
+    if (courierIds.length) {
+      await Courier.update({ status: "CANCELLED", pending: false }, { where: { id: { [Op.in]: courierIds } }, transaction: t });
+      await Courier.destroy({ where: { id: { [Op.in]: courierIds } }, transaction: t });
+      // CANCELLED/soft-deleted couriers drop out of the monthly Courier Charge sum.
+      await recalculateCourierChargeForDates(couriers.map((c) => c.entryDate), { transaction: t });
+      for (const courierId of courierIds) {
+        const date = await removeIncomeForCourier(courierId, { transaction: t });
+        if (date) removedIncomeDates.add(date);
+      }
+    }
+
+    const saleIncomeDate = await removeIncomeForSale(sale.id, { transaction: t });
+    if (saleIncomeDate) removedIncomeDates.add(saleIncomeDate);
     await customerLedgerService.removeSaleDebit(sale.id, { transaction: t });
 
-    // A cancelled order's courier record(s) would otherwise sit forever with their old
-    // status/pending:true, permanently inflating the Outgoing Couriers "Pending" count — mark
-    // them CANCELLED (and pending:false) too. A courier that already reached DONE (already
-    // shipped/delivered before this cancellation) is left alone.
-    const couriersToCancel = await Courier.findAll({
-      where: { saleId: sale.id, status: { [Op.ne]: "DONE" } },
-      attributes: ["entryDate"],
-      transaction: t,
-    });
-    await Courier.update(
-      { status: "CANCELLED", pending: false },
-      { where: { saleId: sale.id, status: { [Op.ne]: "DONE" } }, transaction: t }
+    // Money already paid is never deleted. The ledger only mirrors a sale's payments when the sale
+    // had an outstanding balance (see customerLedger.service.js#syncSaleLedger), so after the SALE
+    // debit is gone those mirrored payments already read as customer credit. Whatever was paid but
+    // is NOT mirrored (typically a sale paid in full up front) gets an explicit refund-due credit.
+    const paidAmount = await getNetPaidAmount(sale, { transaction: t });
+    const mirroredCredit = round2(
+      (await CustomerLedgerEntry.sum("amount", { where: { saleId: sale.id, paymentId: { [Op.ne]: null } }, transaction: t })) || 0
     );
-    // A CANCELLED courier drops out of the Courier Charge sum too — recalc whichever month(s)
-    // it belonged to.
-    await recalculateCourierChargeForDates(couriersToCancel.map((c) => c.entryDate), { transaction: t });
+    const refundCreditAmount = round2(Math.max(0, paidAmount - mirroredCredit));
 
-    // A cancelled order no longer represents real income — remove its linked Account →
-    // Income entry so the daily balance stops counting it (see
-    // incomeSync.service.js#removeIncomeForSale).
-    const removedIncomeDate = await removeIncomeForSale(sale.id, { transaction: t });
+    // ---- Sale ---------------------------------------------------------------------------------
+    sale.status = "CANCELLED";
+    sale.fulfillmentStatus = "CANCELLED";
+    sale.cancelledBy = userId;
+    sale.cancelledAt = new Date();
+    sale.cancelReason = reason;
+    sale.restocked = restock;
+    // Nothing left to review: every unit was restocked or written off above.
+    sale.needsSerialReview = false;
+    await sale.save({ transaction: t });
+
+    // ---- Audit log ----------------------------------------------------------------------------
+    const accountsSnapshot = {
+      removedEntries,
+      removedIncomeTotal: round2(incomeEntries.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0)),
+      removedReceivable: round2(saleDebit ? Math.abs(parseFloat(saleDebit.amount) || 0) : 0),
+      paidAmount,
+      mirroredCredit,
+      refundCreditAmount,
+      refundCreditEntryId: null,
+      // A walk-in sale (no customer) has no ledger to credit — the refund due is recorded here only.
+      refundDueWithoutCustomer: !sale.customerId && refundCreditAmount > 0 ? refundCreditAmount : 0,
+    };
+
+    const log = await SaleCancellationLog.create(
+      {
+        saleId: sale.id,
+        cancelledBy: userId,
+        reason,
+        restocked: restock,
+        itemsSnapshot,
+        stockChanges,
+        courierSnapshot,
+        accountsSnapshot,
+        externalCourierCancelStatus: EXTERNAL_COURIER_CANCEL_STATUS,
+        ipAddress: ipAddress || null,
+      },
+      { transaction: t }
+    );
+
+    if (sale.customerId && refundCreditAmount > 0) {
+      const credit = await CustomerLedgerEntry.create(
+        {
+          customerId: sale.customerId,
+          saleId: sale.id,
+          type: "ADJUSTMENT",
+          amount: refundCreditAmount,
+          transactionDate: dayjs().format("YYYY-MM-DD"),
+          reference: `SALE-CANCEL-${log.id}`,
+          note: `Refund due — sale ${saleLabel} cancelled (₹${refundCreditAmount.toFixed(2)} already paid). ${reason}`,
+          createdBy: userId,
+        },
+        { transaction: t }
+      );
+      log.accountsSnapshot = { ...accountsSnapshot, refundCreditEntryId: credit.id };
+      await log.save({ transaction: t });
+    }
+
+    const customerBalance = sale.customerId ? await customerLedgerService.getCustomerBalance(sale.customerId, { transaction: t }) : null;
 
     await t.commit();
 
-    if (removedIncomeDate) await recalculateDay(removedIncomeDate);
+    // Daily balance rows are recalculated outside the transaction (same as every other caller).
+    for (const date of removedIncomeDates) await recalculateDay(date);
+    // Restocked units go to waiting orders first — see sweepBackordersAfterCommit.
     await sweepBackordersAfterCommit(items.map((i) => i.productId));
 
-    return sale;
+    return { sale, log, customerBalance };
   } catch (err) {
     if (!t.finished) await t.rollback();
     throw err;
   }
 };
+
 
 // Narrower cancellation of a single order line — same defective-aware release/return handling
 // as cancelOrder, scoped to one line item.
@@ -1119,6 +1492,7 @@ const cancelOrderItem = async ({ saleId, saleItemId, userId, reason, defective }
     item.backorderedQuantity = 0;
     item.fulfillmentStatus = "CANCELLED";
     await item.save({ transaction: t });
+    await inventoryService.refreshSerialReview([item.id], { transaction: t });
 
     // Same courier-count fix as cancelOrder, scoped to this one line item's courier record(s).
     const itemCouriersToCancel = await Courier.findAll({
@@ -1599,6 +1973,7 @@ module.exports = {
   updatePayment,
   deletePayment,
   cancelOrder,
+  getCancelPreview,
   cancelOrderItem,
   returnItem,
   quickAddProduct,

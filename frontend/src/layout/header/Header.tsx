@@ -12,6 +12,11 @@ import expenseService from "@/services/expense.service";
 import UpdateBalanceModal from "@/pages/account/components/UpdateBalanceModal";
 import { useSocket } from "@/socket/SocketProvider";
 
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 const Header = () => {
     const location = useLocation();
     const queryClient = useQueryClient();
@@ -43,7 +48,7 @@ const Header = () => {
             queryClient.invalidateQueries({ queryKey: ["courier-charge"] });
             setShowResetChargeConfirm(false);
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to reset courier charge");
         },
     });

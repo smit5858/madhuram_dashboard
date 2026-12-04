@@ -10,9 +10,9 @@ const MAX_RENDERED_CHOICES = 200;
 interface FormikSerialPickerProps {
     field: { name: string; value?: string[] };
     form: {
-        touched: any;
-        errors: any;
-        setFieldValue: (field: string, value: any) => void;
+        touched: object;
+        errors: object;
+        setFieldValue: (field: string, value: string[]) => void;
     };
     label?: string;
     /** Exact number of serials that must be selected — the line's assigned quantity. */

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import toast from "react-hot-toast";
-import { Download, Loader2, MessageCircle, Share2, XCircle } from "lucide-react";
+import { AlertTriangle, Download, Loader2, MessageCircle, Share2, XCircle } from "lucide-react";
 import LOGO from "@/assets/logo.png";
 import saleService from "@/services/sells.service";
 import { formatPhoneDisplay } from "@/shared/utils/phone";
@@ -120,6 +120,17 @@ const SaleInvoiceModal = ({ saleId, onClose }: SaleInvoiceModalProps) => {
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 sm:p-4">
+          {/* Staff-only notice, outside the invoice "paper": the PDF/WhatsApp copy prints serials
+              normally and never mentions auto-picking. */}
+          {sale?.needsSerialReview && sale.status !== "CANCELLED" && (
+            <div className="mb-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                This sale has an auto-picked or missing serial number. Check the serials in Sale Details before sending — the
+                customer copy shows them as normal.
+              </span>
+            </div>
+          )}
           {isLoading ? (
             <div className="flex items-center justify-center gap-2 py-16 text-xs text-slate-500">
               <Loader2 className="h-4 w-4 animate-spin" /> Loading invoice...

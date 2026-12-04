@@ -1,12 +1,26 @@
 /** Today's date as YYYY-MM-DD in the browser's local timezone — safe to feed straight into
  *  an <input type="date">. Deliberately not `toISOString().slice(0, 10)`, which reads the
  *  UTC date and would show "yesterday" during early-morning hours in timezones ahead of UTC. */
-export const getTodayISODate = (): string => {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
+const toLocalISODate = (date: Date): string => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+};
+
+export const getTodayISODate = (): string => toLocalISODate(new Date());
+
+/** Hour (24h) from which a new Sale / Income entry counts toward the next business day. */
+export const BUSINESS_DAY_CUTOFF_HOUR = 18;
+
+/** The business day a Sale / Income entry made right now belongs to, as YYYY-MM-DD:
+ *  at or after 6 PM it is the next day, and Sunday (closed) rolls to Monday — so Saturday
+ *  after 6 PM → Monday. Mirrors backend/helper/businessDate.js#getBusinessDate. */
+export const getBusinessISODate = (): string => {
+  const date = new Date();
+  if (date.getHours() >= BUSINESS_DAY_CUTOFF_HOUR) date.setDate(date.getDate() + 1);
+  if (date.getDay() === 0) date.setDate(date.getDate() + 1);
+  return toLocalISODate(date);
 };
 
 /** First day of the current month as YYYY-MM-DD, local timezone (same convention as

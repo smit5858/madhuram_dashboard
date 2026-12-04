@@ -7,6 +7,11 @@ import FormikInput from "@/shared/components/formik-fields/FormikInput";
 import { updateBalanceSchema, type UpdateBalanceFormValues } from "@/validation/income.validation";
 import { getTodayISODate } from "@/shared/utils/date";
 
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 interface UpdateBalanceModalProps {
   onClose: () => void;
 }
@@ -34,7 +39,7 @@ const UpdateBalanceModal = ({ onClose }: UpdateBalanceModalProps) => {
       queryClient.invalidateQueries({ queryKey: ["income-totals"] });
       onClose();
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to update balance");
     },
   });

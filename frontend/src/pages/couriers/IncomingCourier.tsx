@@ -22,6 +22,11 @@ import IncomingCourierStatusModal from "./components/IncomingCourierStatusModal"
 import DeleteCourierModal from "./components/DeleteCourierModal";
 import IncomingCourierDoneModal from "./components/IncomingCourierDoneModal";
 
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 type IncomingAppliedFilters = { search?: string; status?: string; startDate?: string; endDate?: string };
 
 // Pushes the filter bar's Formik values into the applied-filter state that actually drives the
@@ -145,7 +150,7 @@ const IncomingCourier = () => {
             queryClient.invalidateQueries({ queryKey: ["couriers", "IN"] });
             setDeletingCourier(null);
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to delete courier");
         },
     });
@@ -158,7 +163,7 @@ const IncomingCourier = () => {
             queryClient.invalidateQueries({ queryKey: ["couriers", "IN"] });
             setStatusCourier(null);
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to update status");
         },
     });
@@ -175,7 +180,7 @@ const IncomingCourier = () => {
             queryClient.invalidateQueries({ queryKey: ["courier-charge"] });
             setCompletingCourier(null);
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to complete incoming courier");
         },
     });
@@ -283,7 +288,7 @@ const IncomingCourier = () => {
             ) : initialLoadError ? (
                 <div className="mt-2 flex min-h-75 flex-col items-center justify-center rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm">
                     <p className="text-sm font-medium text-red-500">Failed to load incoming courier list</p>
-                    <p className="text-xs text-slate-400">{(error as any)?.response?.data?.message || (error as any)?.message || "An unexpected error occurred"}</p>
+                    <p className="text-xs text-slate-400">{(error as ApiErrorLike | null)?.response?.data?.message || (error as ApiErrorLike | null)?.message || "An unexpected error occurred"}</p>
                     <button
                         type="button"
                         onClick={() => refetch()}

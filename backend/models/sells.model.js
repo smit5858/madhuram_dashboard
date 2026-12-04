@@ -157,12 +157,46 @@ const Sale = sequelize.define(
       allowNull: false,
       defaultValue: 0,
     },
+    // Cancellation tracking — set once by order.service.js#cancelOrder, null on every active sale.
+    // The full audit trail (items/stock/courier/accounts snapshots) lives in sale_cancellation_logs.
+    cancelledBy: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "users",
+        key: "id",
+      },
+    },
+    cancelledAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+    cancelReason: {
+      type: DataTypes.TEXT,
+      allowNull: true,
+    },
+    // true = units went back to stock, false = written off. Null until cancelled.
+    restocked: {
+      type: DataTypes.BOOLEAN,
+      allowNull: true,
+    },
+    // True while any active line has an auto-picked serial nobody has confirmed yet, or a serial
+    // shortfall. Derived, kept in sync by inventory.service.js#refreshSerialReview.
+    needsSerialReview: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
   },
   {
     tableName: "sells",
     timestamps: true,
     // Named index, not inline unique:true — see role.model.js for why.
-    indexes: [{ unique: true, fields: ["invoiceNumber"] }, { unique: true, fields: ["leadId"] }],
+    indexes: [
+      { unique: true, fields: ["invoiceNumber"] },
+      { unique: true, fields: ["leadId"] },
+      { name: "sells_needs_serial_review", fields: ["needsSerialReview"] },
+    ],
   }
 );
 

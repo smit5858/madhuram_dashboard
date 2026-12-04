@@ -1,7 +1,8 @@
-const { Sale, SaleItem, Product, Customer, User, SerialUnit, Courier, Payment, BankAccount, SaleBankAccount } = require("../models");
+const { Sale, SaleItem, Product, Customer, User, SerialUnit, Courier, Payment, BankAccount, SaleBankAccount, SaleCancellationLog, Route, UserPermission } = require("../models");
 const sequelize = require("../config/db");
 const { Op } = require("sequelize");
 const orderService = require("../services/order.service");
+const inventoryService = require("../services/inventory.service");
 const { generateSalesExcel, generateSalesPdf } = require("../services/salesExport.service");
 const { generateSaleInvoicePdf } = require("../services/saleInvoice.service");
 const { canViewAllRecords } = require("../helper/permissionScope");
@@ -88,6 +89,8 @@ const buildSalesWhere = async (user, query) => {
   }
   if (status) where.status = status;
   if (city) where.city = { [Op.like]: `%${city}%` };
+  // "Needs serial review": auto-picked serial not yet confirmed, or a shipped unit without one.
+  if (query.needsSerialReview === "true" || query.needsSerialReview === true) where.needsSerialReview = true;
 
   const searchTerms = [];
   const customerSearch = (customerName || search || "").trim();
@@ -162,6 +165,7 @@ exports.getSales = async (req, res) => {
           include: [{ model: Product, attributes: ["id", "name", "productType"] }],
         },
         { model: User, as: "creator", attributes: ["id", "name", "email"] },
+        { model: User, as: "canceller", attributes: ["id", "name"] },
         { model: BankAccount, as: "bankAccount", attributes: ["id", "bankName", "accountHolderName", "accountNumber"] },
         {
           model: SaleBankAccount,
@@ -209,6 +213,7 @@ exports.exportSales = async (req, res) => {
           include: [{ model: Product, attributes: ["id", "name", "productType"] }],
         },
         { model: User, as: "creator", attributes: ["id", "name", "email"] },
+        { model: User, as: "canceller", attributes: ["id", "name"] },
         { model: BankAccount, as: "bankAccount", attributes: ["id", "bankName", "accountHolderName", "accountNumber"] },
         { model: Payment, as: "payments", attributes: ["id", "amount", "method"] },
       ],
@@ -329,11 +334,18 @@ exports.getSaleById = async (req, res) => {
           as: "items",
           include: [
             { model: Product, attributes: ["id", "name", "description", "productType", "isMasterProduct"] },
-            { model: SerialUnit, attributes: ["id", "serialNumber", "status"] },
+            { model: SerialUnit, attributes: ["id", "serialNumber", "status", "autoPicked", "confirmedAt"] },
             { model: Courier, attributes: ["id", "courierName", "trackId", "pending", "completedDate", "quantity"] },
           ],
         },
         { model: User, as: "creator", attributes: ["id", "name", "email"] },
+        { model: User, as: "canceller", attributes: ["id", "name"] },
+        {
+          model: SaleCancellationLog,
+          as: "cancellationLogs",
+          attributes: ["id", "reason", "restocked", "stockChanges", "courierSnapshot", "accountsSnapshot", "externalCourierCancelStatus", "createdAt"],
+          include: [{ model: User, as: "canceller", attributes: ["id", "name"] }],
+        },
         { model: BankAccount, as: "bankAccount", attributes: ["id", "bankName", "accountHolderName", "accountNumber"] },
         {
           model: SaleBankAccount,
@@ -448,19 +460,13 @@ exports.updateSale = async (req, res) => {
     if (city !== undefined) sale.city = city;
     if (fromAddress !== undefined) sale.fromAddress = fromAddress;
     if (pincode !== undefined) sale.pincode = pincode;
-    if (status !== undefined && status !== sale.status) {
-      // Cancelling must go through DELETE /sells/:id (orderService.cancelOrder), which releases
-      // reserved stock and restocks shipped units. Setting the status here would skip that and
-      // leave stock wrong; un-cancelling would bring the sale back without taking stock again.
-      if (status === "CANCELLED" || sale.status === "CANCELLED") {
-        await t.rollback();
-        return res.status(400).json({
-          success: false,
-          message: status === "CANCELLED" ? "Use Cancel Sale to cancel this sale" : "A cancelled sale cannot be reopened",
-        });
-      }
-      sale.status = status;
+    // Cancelling (or un-cancelling) must go through PATCH /sells/:id/cancel so stock, courier,
+    // accounts and the audit log change together — a plain status edit would skip all of that.
+    if (status !== undefined && status !== sale.status && (status === "CANCELLED" || sale.status === "CANCELLED")) {
+      await t.rollback();
+      return res.status(400).json({ success: false, message: "Use the Cancel Sale action to cancel a sale; a cancelled sale cannot be reactivated" });
     }
+    if (status !== undefined) sale.status = status;
     if (notes !== undefined) sale.notes = notes;
     if (saleDate !== undefined) sale.saleDate = saleDate;
     if (to !== undefined) sale.to = to || "Madhuram Motor";
@@ -634,26 +640,107 @@ exports.updateSaleItem = async (req, res) => {
   }
 };
 
-// DELETE /sells/:id — cancels the order, releasing/writing-off any reservation and
-// returning/writing-off any already-shipped portion. body: { defective?, reason? }
+const CANCEL_REASON_MIN = 5;
+const CANCEL_REASON_MAX = 500;
+
+// Returns an error message, or null when the cancel body is valid.
+const validateCancelBody = ({ reason, restock }) => {
+  if (typeof reason !== "string" || !reason.trim()) return "Reason is required";
+  const trimmed = reason.trim();
+  if (trimmed.length < CANCEL_REASON_MIN) return `Reason must be at least ${CANCEL_REASON_MIN} characters`;
+  if (trimmed.length > CANCEL_REASON_MAX) return `Reason must be at most ${CANCEL_REASON_MAX} characters`;
+  if (typeof restock !== "boolean") return "restock must be true or false";
+  return null;
+};
+
+// Same ownership rule as every other per-sale action: a viewAllRecords user may act on any sale,
+// everyone else only on sales they created. The route's authorize("/sells", "delete") runs first.
+const findOwnedSale = async (req, res, forbiddenMessage) => {
+  const user = req.user;
+  const canViewAll = user && (await canViewAllRecords(user, "/sells"));
+  const sale = await Sale.findByPk(req.params.id);
+  if (!sale) {
+    res.status(404).json({ success: false, message: "Sale not found" });
+    return null;
+  }
+  if (!canViewAll && sale.createdBy !== user.id) {
+    res.status(403).json({ success: false, message: forbiddenMessage });
+    return null;
+  }
+  return sale;
+};
+
+const runCancel = async (req, res, { reason, restock }) => {
+  const validationError = validateCancelBody({ reason, restock });
+  if (validationError) {
+    return res.status(400).json({ success: false, message: validationError });
+  }
+
+  const owned = await findOwnedSale(req, res, "Forbidden: You do not have permission to cancel this sale");
+  if (!owned) return;
+  if (owned.status === "CANCELLED") {
+    return res.status(409).json({ success: false, message: "This sale is already cancelled" });
+  }
+
+  const { sale, log, customerBalance } = await orderService.cancelOrder({
+    saleId: owned.id,
+    userId: req.user.id,
+    reason: reason.trim(),
+    restock,
+    ipAddress: req.ip || req.socket?.remoteAddress || null,
+  });
+
+  const canceller = await User.findByPk(req.user.id, { attributes: ["id", "name"] });
+  const plain = sale.get({ plain: true });
+  return res.status(200).json({
+    success: true,
+    message: restock ? "Sale cancelled and items restocked" : "Sale cancelled without restocking",
+    data: {
+      sale: { ...plain, canceller: canceller ? { id: canceller.id, name: canceller.name } : null },
+      cancellation: {
+        id: log.id,
+        restocked: log.restocked,
+        stockChanges: log.stockChanges,
+        courierSnapshot: log.courierSnapshot,
+        accountsSnapshot: log.accountsSnapshot,
+        externalCourierCancelStatus: log.externalCourierCancelStatus,
+      },
+      customerBalance,
+    },
+  });
+};
+
+// PATCH /sells/:id/cancel — body: { reason: string (5–500 chars), restock: boolean }.
+// Cancels the sale in one transaction (stock, courier, accounts, audit log) — see
+// order.service.js#cancelOrder. 404 if missing, 409 if already cancelled (also re-checked under
+// the row lock inside the transaction, so two concurrent cancels can't both succeed).
+exports.cancelSale = async (req, res) => {
+  try {
+    const { reason, restock } = req.body || {};
+    return await runCancel(req, res, { reason, restock });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
+// DELETE /sells/:id — legacy alias of PATCH /sells/:id/cancel kept for older clients.
+// body: { reason, restock } or the old { reason, defective } shape (defective = !restock).
 exports.deleteSale = async (req, res) => {
   try {
-    const { id } = req.params;
-    const user = req.user;
-    const canViewAll = user && (await canViewAllRecords(user, "/sells"));
-    const { defective, reason } = req.body || {};
+    const { reason, restock, defective } = req.body || {};
+    return await runCancel(req, res, { reason, restock: typeof restock === "boolean" ? restock : !defective });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
 
-    const sale = await Sale.findByPk(id);
-    if (!sale) {
-      return res.status(404).json({ success: false, message: "Sale not found" });
-    }
-    if (!canViewAll && sale.createdBy !== user.id) {
-      return res.status(403).json({ success: false, message: "Forbidden: You do not have permission to cancel this sale" });
-    }
-
-    await orderService.cancelOrder({ saleId: id, userId: user.id, defective: !!defective, reason });
-
-    return res.status(200).json({ success: true, message: "Sale cancelled successfully" });
+// GET /sells/:id/cancel-preview — read-only impact summary for the Cancel Sale modal.
+exports.getCancelPreview = async (req, res) => {
+  try {
+    const owned = await findOwnedSale(req, res, "Forbidden: You do not have permission to cancel this sale");
+    if (!owned) return;
+    const data = await orderService.getCancelPreview({ saleId: owned.id });
+    return res.status(200).json({ success: true, data });
   } catch (err) {
     return errorResponse(res, err);
   }
@@ -781,6 +868,108 @@ exports.cancelOrderItem = async (req, res) => {
 
     const item = await orderService.cancelOrderItem({ saleId: id, saleItemId: itemId, reason, defective: !!defective, userId: user.id });
     return res.status(200).json({ success: true, message: "Order item cancelled successfully", data: item });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
+// ---- Serial review (auto-picked serials, shortfalls) ------------------------------------------
+// Open to the Sales team and the Courier team (routes use authorizeAny). On top of the route
+// permission, a Sales user without "view all records" may only touch their own sales; the Courier
+// team (and Products, for reads from the Inventory unit view) works across all sales.
+const hasRoutePermission = async (user, path, key) => {
+  const route = await Route.findOne({ where: { path } });
+  if (!route) return false;
+  const permission = await UserPermission.findOne({ where: { userId: user.id, routeId: route.id } });
+  return !!(permission && permission[key]);
+};
+
+const loadSaleForSerials = async (req, { write }) => {
+  const user = req.user;
+  const sale = await Sale.findByPk(req.params.id, { attributes: ["id", "createdBy", "status", "invoiceNumber"] });
+  if (!sale) throw Object.assign(new Error("Sale not found"), { statusCode: 404 });
+  if (user.roleName === "Admin" || sale.createdBy === user.id || (await canViewAllRecords(user, "/sells"))) return sale;
+  const crossSalePaths = write ? ["/couriers"] : ["/couriers", "/products"];
+  for (const path of crossSalePaths) {
+    if (await hasRoutePermission(user, path, write ? "canUpdate" : "canRead")) return sale;
+  }
+  throw Object.assign(new Error("Forbidden: You do not have access to this sale"), { statusCode: 403 });
+};
+
+// GET /sells/:id/serials — serialized lines with their units (auto-picked/confirmed), shortfall
+// and the AVAILABLE units Change serial / Fill can choose from.
+exports.getSaleSerials = async (req, res) => {
+  try {
+    const sale = await loadSaleForSerials(req, { write: false });
+    const lines = await inventoryService.getSaleSerialLines(sale.id);
+    return res.status(200).json({ success: true, data: { saleId: sale.id, invoiceNumber: sale.invoiceNumber, lines } });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
+// POST /sells/:id/items/:itemId/serials/:unitId/confirm
+exports.confirmSaleSerial = async (req, res) => {
+  try {
+    const sale = await loadSaleForSerials(req, { write: true });
+    const data = await inventoryService.confirmSerial({
+      saleId: sale.id,
+      saleItemId: Number(req.params.itemId),
+      serialUnitId: Number(req.params.unitId),
+      userId: req.user.id,
+    });
+    return res.status(200).json({ success: true, message: "Serial confirmed", data });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
+// POST /sells/:id/items/:itemId/serials/:unitId/swap — body: { newSerialUnitId }
+exports.swapSaleSerial = async (req, res) => {
+  try {
+    const sale = await loadSaleForSerials(req, { write: true });
+    const { newSerialUnitId } = req.body || {};
+    if (!newSerialUnitId) return res.status(400).json({ success: false, message: "newSerialUnitId is required" });
+    const data = await inventoryService.swapSerial({
+      saleId: sale.id,
+      saleItemId: Number(req.params.itemId),
+      serialUnitId: Number(req.params.unitId),
+      newSerialUnitId: Number(newSerialUnitId),
+      userId: req.user.id,
+    });
+    return res.status(200).json({ success: true, message: "Serial changed", data });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
+// POST /sells/:id/items/:itemId/serials/fill — body: { serialUnitIds: number[] }
+exports.fillSaleSerials = async (req, res) => {
+  try {
+    const sale = await loadSaleForSerials(req, { write: true });
+    const { serialUnitIds } = req.body || {};
+    if (!Array.isArray(serialUnitIds)) return res.status(400).json({ success: false, message: "serialUnitIds must be an array" });
+    const data = await inventoryService.fillSerialShortfall({
+      saleId: sale.id,
+      saleItemId: Number(req.params.itemId),
+      serialUnitIds,
+      userId: req.user.id,
+    });
+    return res.status(200).json({ success: true, message: "Missing serials filled", data });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
+// GET /sells/serial-review/count — sales still needing serial review, same ownership scope as the
+// Sells list. Feeds the sidebar badge.
+exports.getSerialReviewCount = async (req, res) => {
+  try {
+    const user = req.user;
+    const where = { needsSerialReview: true, status: { [Op.ne]: "CANCELLED" } };
+    if (!(await canViewAllRecords(user, "/sells"))) where.createdBy = user.id;
+    const count = await Sale.count({ where });
+    return res.status(200).json({ success: true, data: { count } });
   } catch (err) {
     return errorResponse(res, err);
   }

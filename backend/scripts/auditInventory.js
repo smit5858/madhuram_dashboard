@@ -93,19 +93,17 @@ const run = async () => {
                   WHERE status IN ('RESERVED', 'SOLD') AND saleItemId IS NOT NULL GROUP BY saleItemId) h ON h.saleItemId = si.id
      WHERE si.fulfillmentStatus <> 'CANCELLED'`);
 
-  console.log("\n=== SERIALIZED PRODUCTS (shown available = AVAILABLE units - claims of lines with an open courier) ===");
+  console.log("\n=== SERIALIZED PRODUCTS (shown available = AVAILABLE units - units claimed by sales with no serial on record) ===");
   let serialIssues = 0;
   for (const r of serialCounts) {
     const lines = serialLines.filter((l) => l.productId === r.id && n(l.unlinked) > 0);
-    const claimed = lines.filter((l) => n(l.openCourier)).reduce((s, l) => s + n(l.unlinked), 0);
-    const phantom = lines.filter((l) => !n(l.openCourier));
-    const phantomQty = phantom.reduce((s, l) => s + n(l.unlinked), 0);
+    const claimed = lines.reduce((s, l) => s + n(l.unlinked), 0);
     const shown = Math.max(0, n(r.available) - claimed);
     const problems = [];
-    if (phantomQty > 0) {
+    if (claimed > 0) {
       problems.push(
-        `${phantomQty} unit(s) sold/shipped without a serial picked — still counted as AVAILABLE (shown too HIGH): ` +
-          phantom.map((l) => `${l.invoiceNumber} item #${l.saleItemId} x${l.unlinked} [courier ${l.courierStatuses || "none"}]`).join("; ")
+        `${claimed} unit(s) on sales with no serial on record (run scripts/backfillAutoPickSerials.js, then review): ` +
+          lines.map((l) => `${l.invoiceNumber} item #${l.saleItemId} x${l.unlinked} [courier ${l.courierStatuses || "none"}]`).join("; ")
       );
     }
     if (n(r.available) < claimed) problems.push(`claims (${claimed}) exceed AVAILABLE units (${r.available}) — over-sold`);

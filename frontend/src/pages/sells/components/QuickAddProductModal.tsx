@@ -62,7 +62,8 @@ const QuickAddProductModal = ({ onClose, onAdd }: QuickAddProductModalProps) => 
         price: parsedPrice,
         notes: notes.trim() || undefined,
       });
-    } catch (err: any) {
+    } catch (caught) {
+      const err = caught as { response?: { data?: unknown & { message?: string } }; message?: string };
       toast.error(err.response?.data?.message || err.message || "Failed to add product");
     } finally {
       setIsSubmitting(false);

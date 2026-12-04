@@ -14,6 +14,11 @@ import { COURIER_COMPANY_OTHER } from "../../../shared/constants/courierCompanie
 import { getTodayISODate } from "../../../shared/utils/date";
 import { normalizePhoneDigits } from "../../../shared/utils/phone";
 
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 interface IncomingCourierFormModalProps {
     /** null = creating a new Incoming Courier record */
     courier: CourierData | null;
@@ -57,7 +62,7 @@ const IncomingCourierFormModal = ({ courier, onClose }: IncomingCourierFormModal
             queryClient.invalidateQueries({ queryKey: ["couriers", "IN"] });
             onClose();
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to save incoming courier record");
         },
     });

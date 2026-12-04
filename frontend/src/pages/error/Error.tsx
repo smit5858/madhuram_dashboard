@@ -3,7 +3,7 @@ import { useDocumentTitle } from "@/hook/useDocumentTitle";
 
 const Error = () => {
     const navigate = useNavigate();
-    const error: any = useRouteError();
+    const error = useRouteError() as { message?: string; stack?: string; name?: string } | null;
     useDocumentTitle("Error");
 
     const isChunkLoadError =

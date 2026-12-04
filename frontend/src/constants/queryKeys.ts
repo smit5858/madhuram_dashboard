@@ -6,8 +6,18 @@
  * When you add a query, add its root key to the matching group here, or it won't refresh live.
  */
 export const QUERY_KEY_GROUPS = {
-  sales: ["sells", "sells-totals", "sells-totals-header", "sale-detail", "serial-sale-lines", "courier-edit-sale-detail"],
+  sales: [
+    "sells",
+    "sells-totals",
+    "sells-totals-header",
+    "sale-detail",
+    "serial-sale-lines",
+    "courier-edit-sale-detail",
+    "sale-serials",
+    "serial-review-count",
+  ],
   courier: [
+    "sale-serials",
     "couriers",
     "courier-charge",
     "courier-companies",
@@ -39,6 +49,7 @@ export const QUERY_KEY_GROUPS = {
     "serial-lookup",
     "serial-detail",
     "serial-sale-lines",
+    "sale-serials",
   ],
   customers: ["customers", "customer-autocomplete", "customer-ledger", "debtors"],
   leads: ["leads", "lead-stats"],

@@ -22,6 +22,11 @@ import {
 } from "@/validation/routeSetting.validation";
 import RoutePermissionsEditModal from "./components/RoutePermissionsEditModal";
 
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 const PAGE_SIZE_OPTIONS = [10, 25, 50];
 
 /** Applies filter form values to the fetched list — search is debounced, selects apply immediately. */
@@ -194,7 +199,7 @@ const RouteSetting = () => {
           <div className="flex h-64 flex-col items-center justify-center text-rose-500 gap-2 px-6 text-center">
             <AlertTriangle className="h-8 w-8" />
             <p className="text-sm font-semibold">
-              {(error as any)?.response?.data?.message || (error as any)?.message || "Failed to load users"}
+              {(error as ApiErrorLike | null)?.response?.data?.message || (error as ApiErrorLike | null)?.message || "Failed to load users"}
             </p>
           </div>
         ) : usersList.length === 0 ? (

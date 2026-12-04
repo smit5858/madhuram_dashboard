@@ -80,6 +80,41 @@ const SerialUnit = sequelize.define(
       type: DataTypes.TEXT,
       allowNull: true,
     },
+    // Set when the system picked this unit for a sale that went out with no serial chosen
+    // (oldest AVAILABLE first, see inventory.service.js#autoPickSerials). Cleared by Confirm, or
+    // when the unit is swapped out or released back to AVAILABLE.
+    autoPicked: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+    autoPickedAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+    // User whose action triggered the auto-pick; NULL means the system did it (e.g. a backorder
+    // filled by Receive Stock).
+    autoPickedBy: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "users",
+        key: "id",
+      },
+    },
+    // Who confirmed this unit is the one that actually went out (via Confirm, Change or Fill).
+    confirmedBy: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: "users",
+        key: "id",
+      },
+    },
+    confirmedAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
     createdBy: {
       type: DataTypes.INTEGER,
       allowNull: true,

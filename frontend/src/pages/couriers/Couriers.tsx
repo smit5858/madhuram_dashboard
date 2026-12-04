@@ -29,6 +29,11 @@ import DeleteCourierModal from "./components/DeleteCourierModal";
 import CourierShareButton from "./components/CourierShareButton";
 import IncomingCourier from "./IncomingCourier";
 
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 type PagePermission = { canRead: boolean; canCreate: boolean; canUpdate: boolean; canDelete: boolean };
 
 type CourierFeed = Omit<InfiniteScrollFooterProps, "scrollRoot" | "itemLabel">;
@@ -107,6 +112,7 @@ const ASSIGNMENT_STATUS_OPTIONS: { value: AssignmentStatus; label: string }[] = 
     { value: "all", label: "All Products" },
     { value: "assigned", label: "Assigned" },
     { value: "unassigned", label: "Not Assigned" },
+    { value: "review", label: "Needs serial review" },
 ];
 
 // Renders one courier table with its own search filter — used to show
@@ -620,7 +626,9 @@ const Couriers = () => {
             ? "No unassigned serialized products found."
             : appliedFilters.assignmentStatus === "assigned"
                 ? "No assigned serialized products found."
-                : null;
+                : appliedFilters.assignmentStatus === "review"
+                    ? "No shipments need a serial review."
+                    : null;
     const filterFormRef = useRef<FormikProps<CourierFilterValues>>(null);
     const [isExportOpen, setIsExportOpen] = useState(false);
 
@@ -648,7 +656,8 @@ const Couriers = () => {
             a.click();
             a.remove();
             window.URL.revokeObjectURL(url);
-        } catch (err: any) {
+        } catch (caught) {
+            const err = caught as { response?: { data?: unknown & { message?: string } }; message?: string };
             let message = "Export failed";
             if (err.response?.data instanceof Blob) {
                 try {
@@ -763,7 +772,7 @@ const Couriers = () => {
             queryClient.invalidateQueries({ queryKey: ["courier-charge"] });
             setDeletingCourier(null);
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to delete courier");
         },
     });
@@ -784,7 +793,7 @@ const Couriers = () => {
             queryClient.invalidateQueries({ queryKey: ["courier-charge"] });
             setDeletingGroup(null);
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to delete shipment");
         },
     });
@@ -805,7 +814,7 @@ const Couriers = () => {
             queryClient.invalidateQueries({ queryKey: ["courier-charge"] });
             setStatusCourier(null);
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to update status");
         },
     });
@@ -822,7 +831,7 @@ const Couriers = () => {
             queryClient.invalidateQueries({ queryKey: ["courier-charge"] });
             setStatusGroup(null);
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to update status");
         },
     });
@@ -1016,7 +1025,7 @@ const Couriers = () => {
             ) : listError ? (
                 <div className="mt-6 flex min-h-75 flex-col items-center justify-center rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm">
                     <p className="text-sm font-medium text-red-500">Failed to load courier list</p>
-                    <p className="text-xs text-slate-400">{(listError as any).message || "An unexpected error occurred"}</p>
+                    <p className="text-xs text-slate-400">{(listError as ApiErrorLike | null)?.message || "An unexpected error occurred"}</p>
                     <button
                         type="button"
                         onClick={retryInitialLoad}

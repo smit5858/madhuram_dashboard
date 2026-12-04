@@ -184,6 +184,12 @@ exports.getSerialById = async (req, res) => {
       sellingDate: serial.SaleItem ? serial.SaleItem.createdAt : null,
       customerName: serial.SaleItem && serial.SaleItem.Sale ? serial.SaleItem.Sale.customerName : null,
       invoiceNumber: serial.SaleItem && serial.SaleItem.Sale ? serial.SaleItem.Sale.invoiceNumber : null,
+      saleId: serial.SaleItem && serial.SaleItem.Sale ? serial.SaleItem.Sale.id : null,
+      saleItemId: serial.saleItemId,
+      // Internal view only — warranty lookups work the same for auto-picked units.
+      autoPicked: !!serial.autoPicked,
+      autoPickedAt: serial.autoPickedAt,
+      confirmedAt: serial.confirmedAt,
     };
 
     return res.status(200).json({ success: true, data });

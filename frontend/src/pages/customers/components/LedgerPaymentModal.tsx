@@ -8,9 +8,14 @@ import FormikInput from "@/shared/components/formik-fields/FormikInput";
 import FormikSelect from "@/shared/components/formik-fields/FormikSelect";
 import FormikDate from "@/shared/components/formik-fields/FormikDate";
 import { ledgerPaymentSchema, type LedgerPaymentFormValues } from "@/validation/customerLedger.validation";
-import { LEDGER_PAYMENT_METHOD_OPTIONS } from "@/shared/constants/ledgerPaymentMethod";
+import { LEDGER_PAYMENT_METHOD_OPTIONS, type LedgerPaymentMethod } from "@/shared/constants/ledgerPaymentMethod";
 import { getTodayISODate } from "@/shared/utils/date";
 import { blurNumberInputOnWheel } from "@/shared/utils/input";
+
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
 
 // Needs the Bank Account split shown/required — Bank Transfer and UPI are both routed through a
 // bank account, unlike Cash/Card/Other.
@@ -67,7 +72,7 @@ const LedgerPaymentModal = ({ customerId, customerName, entry, saleId, onClose }
     mutationFn: (values: LedgerPaymentFormValues) => {
       const payload = {
         amount: Number(values.amount),
-        paymentMethod: values.paymentMethod as any,
+        paymentMethod: values.paymentMethod as LedgerPaymentMethod,
         bankPayments: needsBankSplit(values.paymentMethod)
           ? values.bankPayments
               .filter((row) => row.bankAccountId)
@@ -86,7 +91,7 @@ const LedgerPaymentModal = ({ customerId, customerName, entry, saleId, onClose }
       invalidateAll();
       onClose();
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to save transaction");
     },
   });

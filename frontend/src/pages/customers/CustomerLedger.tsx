@@ -15,6 +15,11 @@ import SaleItemsModal from "./components/SaleItemsModal";
 import { formatDisplayDate } from "@/shared/utils/date";
 import { formatPhoneDisplay } from "@/shared/utils/phone";
 
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 const describeEntry = (entry: LedgerEntry) => {
   if (entry.type === "SALE") return `Product Sale${entry.sale?.invoiceNumber ? ` (${entry.sale.invoiceNumber})` : ""}`;
   if (entry.type === "PAYMENT") return `Payment${entry.paymentMethod ? ` - ${entry.paymentMethod}` : ""}`;
@@ -57,7 +62,7 @@ const CustomerLedger = () => {
       queryClient.invalidateQueries({ queryKey: ["sells"] });
       setDeletingEntry(null);
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to delete transaction");
     },
   });

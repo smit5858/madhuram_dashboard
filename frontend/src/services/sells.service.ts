@@ -28,7 +28,43 @@ export interface SaleItemData {
   notes?: string | null;
   /** SerialUnit rows tied to this line item (SaleItem.hasMany(SerialUnit)) — RESERVED/SOLD
    *  units are the ones currently assigned to this order's shipment. */
-  SerialUnits?: { id: number; serialNumber: string; status: string }[];
+  SerialUnits?: { id: number; serialNumber: string; status: string; autoPicked?: boolean; confirmedAt?: string | null }[];
+  /** Shipped units with no serial unit on record (none was available when it went out). */
+  serialShortfall?: number;
+}
+
+/** One serial unit on a sale line, as returned by GET /sells/:id/serials. */
+export interface SaleSerialUnit {
+  id: number;
+  serialNumber: string;
+  status: "RESERVED" | "SOLD";
+  /** System picked it (oldest available) because nobody chose a serial — needs confirming. */
+  autoPicked: boolean;
+  autoPickedAt: string | null;
+  autoPickedBy: { id: number; name: string | null } | null;
+  confirmedAt: string | null;
+  confirmedBy: { id: number; name: string | null } | null;
+}
+
+export interface SaleSerialLine {
+  saleItemId: number;
+  productId: number;
+  productName: string;
+  quantity: number;
+  allocatedQuantity: number;
+  fulfilledQuantity: number;
+  returnedQuantity: number;
+  fulfillmentStatus: SaleItemData["fulfillmentStatus"];
+  serialShortfall: number;
+  units: SaleSerialUnit[];
+  /** AVAILABLE units of this product, oldest first — the choices for Change serial / Fill. */
+  available: { id: number; serialNumber: string; purchaseDate: string | null }[];
+}
+
+export interface SaleSerialsData {
+  saleId: number;
+  invoiceNumber: string | null;
+  lines: SaleSerialLine[];
 }
 
 export interface PaymentData {
@@ -102,6 +138,8 @@ export interface SaleData {
    *  read-only, computed by the backend (see sells.controller.js#attachCourierEntryFlags). Used
    *  to initialize the "Create Courier Entry" checkbox correctly when opening Edit Sell. */
   hasCourierEntries?: boolean;
+  /** Read-only: an auto-picked serial is still unconfirmed, or a shipped unit has no serial. */
+  needsSerialReview?: boolean;
   /** Write-only on update: flips whether the sale should have Courier record(s) for its items —
    *  created/cancelled to match, without duplicating an existing one (see
    *  orderService.setCourierEntryForSale). Omit to leave courier entries untouched. */
@@ -126,6 +164,93 @@ export interface SaleData {
    *  sales — not this sale's own pendingAmount. Null when the sale has no linked customer. See
    *  backend sells.controller.js#attachLedgerBalances. */
   customerLedgerBalance?: LedgerBalance | null;
+  /** Cancellation tracking — set only once the sale is CANCELLED (see PATCH /sells/:id/cancel). */
+  cancelledBy?: number | null;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
+  /** true = units went back to stock, false = written off, null = not cancelled. */
+  restocked?: boolean | null;
+  canceller?: { id: number; name: string } | null;
+  /** Only on the single-sale detail response (GET /sells/:id). */
+  cancellationLogs?: SaleCancellationLogData[];
+}
+
+export type ExternalCourierCancelStatus = "NOT_APPLICABLE" | "SUCCESS" | "FAILED";
+
+export type SaleCancelStockChange =
+  | { productId: number; name?: string; skipped: true; reason: string }
+  | {
+      productId: number;
+      name: string;
+      productType: string;
+      skipped?: false;
+      type: "SALE_CANCEL_RESTOCK" | "SALE_CANCEL_WRITEOFF";
+      before: number;
+      after: number;
+      restockedQty: number;
+      writtenOffQty: number;
+      releasedQty?: number;
+      serialNumbers?: string[];
+    };
+
+export interface SaleCancelCourierSnapshot {
+  id: number;
+  saleItemId: number | null;
+  shipmentGroupId: string | null;
+  trackId: string | null;
+  courierName: string | null;
+  status: string;
+  entryDate: string | null;
+  charge: string | number | null;
+}
+
+export interface SaleCancelAccountsSnapshot {
+  removedIncomeTotal: number;
+  removedReceivable: number;
+  paidAmount: number;
+  refundCreditAmount: number;
+  refundCreditEntryId: number | null;
+  refundDueWithoutCustomer: number;
+}
+
+export interface SaleCancellationLogData {
+  id: number;
+  reason: string;
+  restocked: boolean;
+  stockChanges: SaleCancelStockChange[];
+  courierSnapshot: SaleCancelCourierSnapshot[];
+  accountsSnapshot: SaleCancelAccountsSnapshot;
+  externalCourierCancelStatus: ExternalCourierCancelStatus;
+  createdAt: string;
+  canceller?: { id: number; name: string } | null;
+}
+
+export interface CancelSalePayload {
+  reason: string;
+  restock: boolean;
+}
+
+export interface CancelSaleResponse {
+  success: boolean;
+  message: string;
+  data: {
+    sale: SaleData;
+    cancellation: Omit<SaleCancellationLogData, "reason" | "createdAt" | "canceller">;
+    customerBalance: LedgerBalance | null;
+  };
+}
+
+export interface CancelSalePreview {
+  saleId: number;
+  status: SaleData["status"];
+  courierCount: number;
+  incomeAmount: number;
+  receivableAmount: number;
+  paidAmount: number;
+  hasCustomer: boolean;
+  restockUnits: number;
+  writeOffUnits: number;
+  skippedProducts: number;
 }
 
 export interface CreateSalePayload {
@@ -167,12 +292,6 @@ export interface CreateSalePayload {
   }>;
 }
 
-export interface CancelSaleOptions {
-  /** Skips restocking/releasing the units back to available — use when they're not resellable. */
-  defective?: boolean;
-  reason?: string;
-}
-
 export interface SellsTotalsData {
   totalSellingAmount: number;
   totalCollectedAmount: number;
@@ -195,6 +314,8 @@ export interface SalesFilters {
   limit?: number;
   userId?: number | string;
   createdBy?: number | string;
+  /** Only sales flagged needsSerialReview. */
+  needsSerialReview?: boolean;
 }
 
 
@@ -225,8 +346,11 @@ const createSale = (data: CreateSalePayload) =>
 const updateSale = (id: number, data: Omit<Partial<SaleData>, "payments"> & { payments?: PaymentEntry[] }) =>
   httpService.put<{ success: boolean; message: string; data: SaleData }>(`/sells/${id}`, data);
 
-const deleteSale = (id: number, options?: CancelSaleOptions) =>
-  httpService.delete<{ success: boolean; message: string }>(`/sells/${id}`, { data: options });
+const cancelSale = (id: number, payload: CancelSalePayload) =>
+  httpService.patch<CancelSaleResponse>(`/sells/${id}/cancel`, payload);
+
+const getCancelPreview = (id: number) =>
+  httpService.get<{ success: boolean; data: CancelSalePreview }>(`/sells/${id}/cancel-preview`);
 
 const exportSales = (format: "pdf" | "excel", filters?: SalesFilters) =>
   httpService.get(`/sells/export`, { params: { ...filters, format }, responseType: "blob",});
@@ -282,14 +406,41 @@ const updateSaleItem = (
   data: { quantity?: number; sellingPrice?: number; notes?: string }
 ) => httpService.put<{ success: boolean; message: string; data: SaleItemData }>(`/sells/${saleId}/items/${itemId}`, data);
 
+// ---- Serial review: auto-picked serials and shortfalls (Sales or Courier team) ----
+const getSaleSerials = (saleId: number) =>
+  httpService.get<{ success: boolean; data: SaleSerialsData }>(`/sells/${saleId}/serials`);
+
+/** The auto-picked unit is the one that actually went out. */
+const confirmSaleSerial = (saleId: number, saleItemId: number, serialUnitId: number) =>
+  httpService.post<{ success: boolean; message: string }>(`/sells/${saleId}/items/${saleItemId}/serials/${serialUnitId}/confirm`);
+
+/** Replace a unit on the line with an AVAILABLE unit of the same product (old one goes back to stock). */
+const swapSaleSerial = (saleId: number, saleItemId: number, serialUnitId: number, newSerialUnitId: number) =>
+  httpService.post<{ success: boolean; message: string }>(`/sells/${saleId}/items/${saleItemId}/serials/${serialUnitId}/swap`, {
+    newSerialUnitId,
+  });
+
+/** Assign AVAILABLE units to shipped units that have no serial (shortfall). */
+const fillSaleSerials = (saleId: number, saleItemId: number, serialUnitIds: number[]) =>
+  httpService.post<{ success: boolean; message: string }>(`/sells/${saleId}/items/${saleItemId}/serials/fill`, { serialUnitIds });
+
+const getSerialReviewCount = () =>
+  httpService.get<{ success: boolean; data: { count: number } }>(`/sells/serial-review/count`);
+
 export default {
+  getSaleSerials,
+  confirmSaleSerial,
+  swapSaleSerial,
+  fillSaleSerials,
+  getSerialReviewCount,
   getSales,
   getSellsTotals,
   getSalesDailyTrend,
   getSaleById,
   createSale,
   updateSale,
-  deleteSale,
+  cancelSale,
+  getCancelPreview,
   exportSales,
   downloadInvoicePdf,
   getPayments,

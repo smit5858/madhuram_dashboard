@@ -6,6 +6,8 @@ import { logout } from "../../store/slices/authSlice";
 import LOGO from "@/assets/logo.png";
 import { ALL_SIDEBAR_ITEMS, type SidebarItem } from "./sidebar-data";
 import useNotifications from "@/hook/useNotifications";
+import { useQuery } from "@tanstack/react-query";
+import saleService from "@/services/sells.service";
 import {
     LayoutDashboard,
     Truck,
@@ -106,6 +108,25 @@ const CountBadge = ({ count }: { count: number }) => {
     );
 };
 
+/** Amber pill on Sells: sales whose serials were auto-picked or are missing (opens the filtered list). */
+const SerialReviewBadge = ({ count, onClick }: { count: number; onClick: () => void }) => {
+    if (count <= 0) return null;
+    return (
+        <span
+            role="button"
+            title={`${count} sale${count > 1 ? "s" : ""} need a serial review`}
+            onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onClick();
+            }}
+            className="ml-1 min-w-5.5 shrink-0 rounded-full bg-amber-500 px-1.5 py-0.5 text-center text-[11px] font-bold leading-4 text-white shadow-md shadow-amber-500/30 hover:bg-amber-600"
+        >
+            {formatCount(count)}
+        </span>
+    );
+};
+
 /** Rounded icon tile for top-level items; in the collapsed rail it also carries the unread count. */
 const IconTile = ({
     children,
@@ -193,6 +214,13 @@ const Sidebar = () => {
     );
     const unreadByRoute = useNotifications(hasRouteAccess);
     const getCount = (path: string) => unreadByRoute[path.toLowerCase()] ?? 0;
+    const canSeeSells = hasRouteAccess("/sells");
+    const { data: serialReviewCount = 0 } = useQuery({
+        queryKey: ["serial-review-count"],
+        queryFn: () => saleService.getSerialReviewCount(),
+        select: (res) => res.data?.data?.count ?? 0,
+        enabled: canSeeSells,
+    });
 
     const visibleSidebarItems: SidebarItem[] = ALL_SIDEBAR_ITEMS
         .map((item) => {
@@ -393,6 +421,9 @@ const Sidebar = () => {
                                 </IconTile>
                                 <span className={labelClasses}>{item.name}</span>
                                 {!collapsed && <CountBadge count={count} />}
+                                {!collapsed && item.path.toLowerCase() === "/sells" && (
+                                    <SerialReviewBadge count={serialReviewCount} onClick={() => navigate("/sells?serialReview=1")} />
+                                )}
                             </NavLink>
                         );
                     })

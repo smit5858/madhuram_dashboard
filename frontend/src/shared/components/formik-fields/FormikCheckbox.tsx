@@ -1,12 +1,13 @@
+import type { FieldInputProps } from 'formik';
 import _ from 'lodash';
 import React from 'react';
 import './custom.css'
 
 interface FormikCheckboxProps {
-    field: any;
+    field: FieldInputProps<string>;
     form: {
-        touched: any;
-        errors: any;
+        touched: object;
+        errors: object;
     };
     label?: string;
     className?: string;

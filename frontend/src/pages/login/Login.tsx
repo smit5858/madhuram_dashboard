@@ -14,6 +14,18 @@ import { useNavigate } from 'react-router-dom';
 import { login, setPermissions } from '@/store/slices/authSlice';
 import { useDocumentTitle } from '@/hook/useDocumentTitle';
 
+/** Shape of the login API body (the service type is looser than what the server returns). */
+interface LoginResponseData {
+    user?: { id: number; name: string; roleName: string; email: string; phone?: string | null; allowedCity?: string | null };
+    accessToken: string;
+    token: string;
+}
+
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 const Login = () => {
     const navigate = useNavigate();
     const dispatch = useDispatch();
@@ -26,9 +38,9 @@ const Login = () => {
                 password: values.password,
             }),
 
-        onSuccess: async (response: any) => {
-            const data = response.data || response;
-            const user = data.user || {};
+        onSuccess: async (response) => {
+            const data = (response.data || response) as unknown as LoginResponseData;
+            const user = data.user || ({} as NonNullable<LoginResponseData["user"]>);
             const token = data.accessToken || data.token;
 
             // 1. Store user identity + token in Redux
@@ -60,7 +72,7 @@ const Login = () => {
             navigate('/dashboard');
         },
 
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err?.response?.data?.message || err?.message || 'Login failed');
         },
     });

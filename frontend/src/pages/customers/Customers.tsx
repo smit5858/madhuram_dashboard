@@ -27,6 +27,11 @@ import { useDebounce } from "@/hook/useDebounce";
 import { formatDisplayDate } from "@/shared/utils/date";
 import { normalizePhoneDigits, formatPhoneDisplay } from "@/shared/utils/phone";
 
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 const CITIES = ["Rajkot", "Ahmedabad", "Surat", "Vadodara", "Morbi", "Jamnagar", "Bhavnagar", "Other"];
 
 const Customers = () => {
@@ -122,7 +127,7 @@ const Customers = () => {
       queryClient.invalidateQueries({ queryKey: ["customers"] });
       closeFormModal();
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to create customer");
     },
   });
@@ -136,7 +141,7 @@ const Customers = () => {
       queryClient.invalidateQueries({ queryKey: ["customers"] });
       closeFormModal();
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to update customer");
     },
   });
@@ -148,7 +153,7 @@ const Customers = () => {
       toast.success(res.data?.message || "Customer deleted successfully");
       queryClient.invalidateQueries({ queryKey: ["customers"] });
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to delete customer");
     },
   });
@@ -366,7 +371,7 @@ const Customers = () => {
           <div className="flex h-64 flex-col items-center justify-center text-rose-500 gap-2">
             <AlertTriangle className="h-8 w-8" />
             <p className="text-sm font-semibold">
-              {(error as any)?.response?.data?.message || (error as any)?.message || "Failed to load customers"}
+              {(error as ApiErrorLike | null)?.response?.data?.message || (error as ApiErrorLike | null)?.message || "Failed to load customers"}
             </p>
           </div>
         ) : customerList.length === 0 ? (

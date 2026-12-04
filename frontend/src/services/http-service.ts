@@ -1,4 +1,4 @@
-import axios, { AxiosError,  type AxiosResponse } from "axios";
+import axios, { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
 import { HttpStatusCode } from "../shared/enum/https-status-code";
 
 const getBaseURL = (url: string): string => {
@@ -9,7 +9,7 @@ const getBaseURL = (url: string): string => {
 }
 
 axios.interceptors.request.use(
-    async (config: any) => {
+    async (config: InternalAxiosRequestConfig) => {
         const backend_url = import.meta.env.VITE_APP_BASE_URL ?? "http://localhost:3000";
 
         if (config.url && !/^https?:\/\//i.test(config.url)) {
@@ -51,13 +51,13 @@ axios.interceptors.request.use(
 
 interface FailedRequestQueueItem {
     resolve: (token: string) => void;
-    reject: (error: any) => void;
+    reject: (error: unknown) => void;
 }
 
 let isRefreshing = false;
 let failedQueue: FailedRequestQueueItem[] = [];
 
-const processQueue = (error: any, token: string | null = null) => {
+const processQueue = (error: unknown, token: string | null = null) => {
     failedQueue.forEach((promise) => {
         if (error) {
             promise.reject(error);
@@ -79,7 +79,7 @@ axios.interceptors.response.use(
             }));
         }
 
-        const originalRequest = error.config as any;
+        const originalRequest = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined;
 
         if (error.response?.status === HttpStatusCode.Unauthorized && originalRequest && !originalRequest._retry) {
             // Do not attempt refresh on auth endpoints to prevent infinite loops

@@ -443,6 +443,10 @@ exports.getProductById = async (req, res) => {
           sellingDate: u.SaleItem ? u.SaleItem.createdAt : null,
           customerName: u.SaleItem && u.SaleItem.Sale ? u.SaleItem.Sale.customerName : null,
           invoiceNumber: u.SaleItem && u.SaleItem.Sale ? u.SaleItem.Sale.invoiceNumber : null,
+          saleId: u.SaleItem && u.SaleItem.Sale ? u.SaleItem.Sale.id : null,
+          // Internal only: system-picked serial not yet confirmed (see inventory.service.js#autoPickSerials).
+          autoPicked: !!u.autoPicked,
+          confirmedAt: u.confirmedAt,
         })),
       },
     });

@@ -27,13 +27,23 @@ const StockMovement = sequelize.define(
         "ADJUSTMENT",
         "DAMAGE",
         "TRANSFER",
-        // Already in the live DB's enum, and existing rows use them. Leaving them out made the
-        // startup sync({alter:true}) try to drop them, which fails with "Data truncated for
-        // column 'type'" and stops the server from starting.
+        // One summary row per cancelled sale line (see order.service.js#cancelOrder). Must stay
+        // in the enum: existing rows use them, and leaving them out makes the startup
+        // sync({alter:true}) fail with "Data truncated for column 'type'".
         "SALE_CANCEL_RESTOCK",
         "SALE_CANCEL_WRITEOFF"
       ),
       allowNull: false,
+    },
+    // SALE_CANCEL_* rows only — on-hand quantity (stock-tracked) or AVAILABLE serial count
+    // (SERIALIZED) immediately before/after the movement. Null on every other type.
+    quantityBefore: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
+    quantityAfter: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
     },
     // On-hand quantity delta. Positive = stock added, Negative = stock deducted.
     // Always 0 for RESERVATION/RELEASE, which only move the `reserved` sub-counter.

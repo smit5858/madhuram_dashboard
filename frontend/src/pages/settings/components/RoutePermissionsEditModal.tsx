@@ -7,6 +7,11 @@ import PermissionGrid from "../../../shared/components/PermissionGrid";
 import { routePermissionsFormSchema, type RoutePermissionsFormValues } from "../../../validation/routeSetting.validation";
 import type { UserData } from "../../../services/user.service";
 
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 interface RoutePermissionsEditModalProps {
   user: UserData;
   onClose: () => void;
@@ -41,7 +46,7 @@ const RoutePermissionsEditModal = ({ user, onClose }: RoutePermissionsEditModalP
       queryClient.invalidateQueries({ queryKey: ["route-setting-permissions", user.id] });
       onClose();
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to update permissions");
     },
   });

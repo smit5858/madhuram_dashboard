@@ -36,6 +36,8 @@ const TaskNote = require("./taskNote.model");
 const TimesheetEntry = require("./timesheetEntry.model");
 const AfterService = require("./afterService.model");
 const AfterServiceFile = require("./afterServiceFile.model");
+const SaleCancellationLog = require("./saleCancellationLog.model");
+const SerialHistory = require("./serialHistory.model");
 
 // Role associations
 Role.hasMany(User, { foreignKey: "roleId" });
@@ -288,6 +290,20 @@ AfterService.belongsTo(User, { foreignKey: "createdBy", as: "creator" });
 AfterService.hasMany(AfterServiceFile, { foreignKey: "afterServiceId", as: "files", onDelete: "CASCADE" });
 AfterServiceFile.belongsTo(AfterService, { foreignKey: "afterServiceId" });
 
+// Sale cancellation tracking — who cancelled (Sale.cancelledBy) plus the full audit trail
+// (see order.service.js#cancelOrder).
+User.hasMany(Sale, { foreignKey: "cancelledBy", as: "cancelledSales" });
+Sale.belongsTo(User, { foreignKey: "cancelledBy", as: "canceller" });
+Sale.hasMany(SaleCancellationLog, { foreignKey: "saleId", as: "cancellationLogs" });
+SaleCancellationLog.belongsTo(Sale, { foreignKey: "saleId" });
+SaleCancellationLog.belongsTo(User, { foreignKey: "cancelledBy", as: "canceller" });
+
+// Serial audit trail (see serialHistory.model.js). saleId/userId are plain columns so the history
+// survives later changes to the sale or user.
+SerialUnit.hasMany(SerialHistory, { foreignKey: "serialId", as: "history", constraints: false });
+SerialHistory.belongsTo(SerialUnit, { foreignKey: "serialId", constraints: false });
+SerialHistory.belongsTo(User, { foreignKey: "userId", as: "user", constraints: false });
+
 module.exports = {
   User,
   Role,
@@ -327,4 +343,6 @@ module.exports = {
   TimesheetEntry,
   AfterService,
   AfterServiceFile,
+  SaleCancellationLog,
+  SerialHistory,
 };

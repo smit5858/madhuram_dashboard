@@ -11,7 +11,7 @@ import { incomeFilterSchema, type IncomeFilterValues } from "@/validation/income
 import { useDebounce } from "@/hook/useDebounce";
 import { PAYMENT_METHOD_OPTIONS } from "@/shared/constants/paymentMethod";
 import { STATUS_LABEL, STATUS_BADGE_CLASS } from "@/shared/constants/courierStatus";
-import { formatDisplayDate, getTodayISODate } from "@/shared/utils/date";
+import { formatDisplayDate, getBusinessISODate } from "@/shared/utils/date";
 import { FEED_BATCH_SIZE } from "@/shared/constants/pagination";
 import { flattenUniqueById, getNextPageParam } from "@/shared/utils/pagination";
 import InfiniteScrollFooter from "@/shared/components/InfiniteScrollFooter";
@@ -84,7 +84,7 @@ const Income = () => {
   }, [permissions]);
 
   // Defaults to today's records: the date pickers start on today, and Reset goes back to today.
-  const [today] = useState(getTodayISODate);
+  const [today] = useState(getBusinessISODate);
   const defaultFilterValues: IncomeFilterValues = { search: "", paymentMethod: "", status: "", startDate: today, endDate: today };
 
   // Filters are mirrored into the URL query string so they survive leaving the page (e.g. opening

@@ -11,8 +11,13 @@ import FormikSelect from "@/shared/components/formik-fields/FormikSelect";
 import FormikDate from "@/shared/components/formik-fields/FormikDate";
 import { incomeEntrySchema, type IncomeEntryFormValues } from "@/validation/income.validation";
 import { PAYMENT_METHOD_OPTIONS } from "@/shared/constants/paymentMethod";
-import { getTodayISODate } from "@/shared/utils/date";
+import { getBusinessISODate } from "@/shared/utils/date";
 import { normalizePhoneDigits } from "@/shared/utils/phone";
+
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
 
 const needsBankAccount = (paymentMethod?: string) => paymentMethod === "BankTransfer" || paymentMethod === "UPI";
 
@@ -39,7 +44,7 @@ const IncomeFormModal = ({ entry, onClose }: IncomeFormModalProps) => {
     productName: entry?.productName || "",
     serialNumber: entry?.serialNumber || "",
     amount: entry?.amount !== undefined && entry?.amount !== null ? String(entry.amount) : "",
-    entryDate: entry?.entryDate || getTodayISODate(),
+    entryDate: entry?.entryDate || getBusinessISODate(),
     paymentMethod: entry?.paymentMethod || "",
     bankAccountId: entry?.bankAccountId ? String(entry.bankAccountId) : "",
     description: entry?.description || "",
@@ -55,7 +60,7 @@ const IncomeFormModal = ({ entry, onClose }: IncomeFormModalProps) => {
       queryClient.invalidateQueries({ queryKey: ["daily-balances"] });
       onClose();
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to save income record");
     },
   });

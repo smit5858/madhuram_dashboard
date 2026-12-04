@@ -7,6 +7,11 @@ import FormikInput from "@/shared/components/formik-fields/FormikInput";
 import FormikCheckbox from "@/shared/components/formik-fields/FormikCheckbox";
 import { bankAccountSchema, type BankAccountFormValues } from "@/validation/bankAccount.validation";
 
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 interface BankAccountFormModalProps {
   /** null = creating a new record */
   account: BankAccountData | null;
@@ -37,7 +42,7 @@ const BankAccountFormModal = ({ account, onClose }: BankAccountFormModalProps) =
       queryClient.invalidateQueries({ queryKey: ["bank-accounts-active"] });
       onClose();
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to save bank account");
     },
   });

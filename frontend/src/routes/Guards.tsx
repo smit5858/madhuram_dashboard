@@ -70,7 +70,7 @@ export const PermissionGuard = ({ children, requiredPath }: { children: React.Re
     // authorizeAny, used for routes that legitimately serve more than one audience, e.g. the
     // Customer Ledger page reachable from both Sells and Account/Debited).
     const requiredPaths = (Array.isArray(requiredPath) ? requiredPath : [requiredPath]).map((p) => p.toLowerCase());
-    const hasAccess = allowedRoutes?.some((r: any) => requiredPaths.includes(r.path.toLowerCase()));
+    const hasAccess = allowedRoutes?.some((r) => requiredPaths.includes(r.path.toLowerCase()));
 
     if (!hasAccess) {
         return <Navigate to="/forbidden" replace />;

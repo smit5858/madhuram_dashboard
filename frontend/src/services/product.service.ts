@@ -55,6 +55,10 @@ export interface SerialUnitDetail {
   sellingDate: string | null;
   customerName: string | null;
   invoiceNumber: string | null;
+  /** Auto-pick review (internal only): unit picked by the system, not yet confirmed by staff. */
+  autoPicked?: boolean;
+  confirmedAt?: string | null;
+  saleId?: number | null;
 }
 
 export interface PurchaseHistoryEntry {

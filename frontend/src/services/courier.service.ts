@@ -101,7 +101,7 @@ export interface CourierFilters {
     limit?: number;
 }
 
-export type AssignmentStatus = "all" | "assigned" | "unassigned";
+export type AssignmentStatus = "all" | "assigned" | "unassigned" | "review";
 
 /** Per-unit serial counts for a serialized line — only returned while an assignmentStatus filter
  *  is active. `unassigned` = required - assigned (never negative). */
@@ -182,7 +182,11 @@ export interface CourierSerialLine {
     fulfilledQuantity: number;
     backorderedQuantity: number;
     requiredCount: number;
-    assigned: { id: number; serialNumber: string; status: "RESERVED" | "SOLD" }[];
+    /** Sale this line belongs to (for the serial review modal). */
+    saleId?: number | null;
+    /** Shipped units of this line that have no serial on record (auto-pick found none in stock). */
+    serialShortfall?: number;
+    assigned: { id: number; serialNumber: string; status: "RESERVED" | "SOLD"; autoPicked?: boolean }[];
     available: { id: number; serialNumber: string }[];
 }
 

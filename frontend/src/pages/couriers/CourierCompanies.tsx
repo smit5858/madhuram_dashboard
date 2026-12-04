@@ -10,6 +10,11 @@ import FormikInput from "../../shared/components/formik-fields/FormikInput";
 import { courierCompanySchema, type CourierCompanyFormValues } from "../../validation/courierCompany.validation";
 import { useDebounce } from "../../hook/useDebounce";
 
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 const PAGE_SIZE = 10;
 
 /** Combined Create/Edit modal for a courier company. */
@@ -34,7 +39,7 @@ const CourierCompanyEditModal = ({
             queryClient.invalidateQueries({ queryKey: ["courier-companies"] });
             onClose();
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to save courier company");
         },
     });
@@ -203,7 +208,7 @@ const CourierCompanies = () => {
             queryClient.invalidateQueries({ queryKey: ["courier-companies"] });
             setDeletingCompany(null);
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to delete courier company");
         },
     });

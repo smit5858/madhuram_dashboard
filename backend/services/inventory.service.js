@@ -1,6 +1,6 @@
 const { Op } = require("sequelize");
 const sequelize = require("../config/db");
-const { Product, Stock, StockMovement, SerialUnit, SaleItem, Sale, Courier } = require("../models");
+const { Product, Stock, StockMovement, SerialUnit, SaleItem, Sale, Courier, SerialHistory, User } = require("../models");
 
 // No per-product threshold field exists yet — a single constant is enough for now,
 // trivial to promote to a Product column later if the business wants it configurable.
@@ -53,18 +53,18 @@ const assertNonSerial = (product) => {
   }
 };
 
-// Serial numbers are never picked when a sale is created or edited — they're assigned only from
-// the Courier module (see reassignSerials). A SERIALIZED sale line therefore claims stock by
-// count: its allocated + fulfilled - returned quantity, of which only the part already backed by
-// an assigned (RESERVED/SOLD) unit is visible in serial_units. The rest is this "unassigned
-// demand" — AVAILABLE units that are spoken for by a sale but don't have a serial picked yet.
-// Free stock for a new sale is AVAILABLE minus this demand.
-// Only lines still waiting to be dispatched (a PENDING / WAITING_FOR_STOCK courier entry) claim
-// stock this way — that's where the serial gets picked before the unit leaves. A dispatched or
-// delivered line, or one with no courier entry at all, has no pick ahead of it: counting it would
-// make it eat AVAILABLE units forever, including ones received long after it shipped (stock stuck
-// at 0 while units are on the shelf). Such a line records its unit by assigning it to that
-// customer from Inventory. Returns one row per claiming line.
+// A SERIALIZED sale line claims stock by count: its allocated + fulfilled - returned quantity, of
+// which only the part already backed by an assigned (RESERVED/SOLD) unit is visible in
+// serial_units. The rest is this "unassigned demand", AVAILABLE units spoken for by a sale that
+// has no serial on record for them. Free stock for a new sale is AVAILABLE minus this demand.
+// Two kinds of line have such demand:
+//  - allocated but not yet shipped, with no serial picked yet (the picker or the auto-pick at
+//    fulfillment assigns one);
+//  - shipped with a serial shortfall: no unit was AVAILABLE when it went out (see autoPickSerials).
+//    It keeps counting against stock until someone fills it, and the sale is flagged
+//    needsSerialReview so it can't be missed.
+// Every active line counts, whatever its courier status. When the count depended on courier status,
+// shipped units went back into stock whenever a serial wasn't picked. Returns one row per claiming line.
 const getUnassignedSerialLines = async (productIds, { transaction } = {}) => {
   const ids = (Array.isArray(productIds) ? productIds : [productIds]).map(Number).filter(Boolean);
   if (ids.length === 0) return [];
@@ -81,10 +81,6 @@ const getUnassignedSerialLines = async (productIds, { transaction } = {}) => {
           GROUP BY saleItemId
        ) h ON h.saleItemId = si.id
       WHERE si.productId IN (:ids) AND si.fulfillmentStatus <> 'CANCELLED'
-        AND EXISTS (
-          SELECT 1 FROM couriers c
-           WHERE c.saleItemId = si.id AND c.status IN ('PENDING', 'WAITING_FOR_STOCK')
-        )
       ORDER BY si.id ASC`,
     { replacements: { ids }, type: sequelize.QueryTypes.SELECT, transaction }
   );
@@ -334,6 +330,7 @@ const releaseReservation = async ({ productId, saleItemId, quantity, userId, rea
     for (const unit of units) {
       unit.status = "AVAILABLE";
       unit.saleItemId = null;
+      Object.assign(unit, CLEAR_PICK_FIELDS);
       await unit.save({ transaction: t });
     }
 
@@ -484,15 +481,22 @@ const fulfillStock = async ({ productId, saleItemId, quantity, userId, serialNum
           transaction: t,
           lock: true,
         });
-        // A line may hold fewer units than its quantity — serial selection is optional and a
-        // unit can be manually removed from a customer — so ship whatever units are on record.
+        // A line may hold fewer units than its quantity (serial selection is optional), so ship
+        // whatever units are on record and auto-pick the rest below.
       }
       for (const unit of units) {
         unit.status = "SOLD";
         unit.soldAt = new Date();
         await unit.save({ transaction: t });
       }
-      serialUnitIds = units.map((u) => u.id);
+      // Units going out with no serial picked: take the oldest AVAILABLE units now, so a unit
+      // that left can never still count as in stock. Short of units -> serial shortfall + review.
+      const autoPicked = await autoPickSerials(
+        { productId, saleItemId, count: quantity - units.length, userId },
+        { transaction: t }
+      );
+      serialUnitIds = [...units, ...autoPicked].map((u) => u.id);
+      const shortBy = quantity - units.length - autoPicked.length;
 
       await StockMovement.create(
         {
@@ -503,7 +507,10 @@ const fulfillStock = async ({ productId, saleItemId, quantity, userId, serialNum
           referenceType: "saleItem",
           referenceId: saleItemId,
           createdBy: userId,
-          notes: `Fulfilled ${units.length} serial unit(s) for sale item #${saleItemId}`,
+          notes:
+            `Fulfilled ${quantity} serial unit(s) for sale item #${saleItemId}` +
+            (autoPicked.length ? ` — auto-picked: ${autoPicked.map((u) => u.serialNumber).join(", ")}` : "") +
+            (shortBy > 0 ? ` — ${shortBy} without a serial (shortfall)` : ""),
         },
         { transaction: t }
       );
@@ -517,6 +524,9 @@ const fulfillStock = async ({ productId, saleItemId, quantity, userId, serialNum
       item.allocatedQuantity = Math.max(0, item.allocatedQuantity - quantity);
       await item.save({ transaction: t });
       await recomputeItemAndSaleStatus(item, { transaction: t });
+      if (product.productType === "SERIALIZED" && !isNonInventoryProduct(product)) {
+        await refreshSerialReview([item.id], { transaction: t });
+      }
     }
 
     return {
@@ -585,6 +595,9 @@ const reassignSerials = async ({ saleItemId, productId, serialNumbers, userId },
     // === false) already show as "Not Selected" in the picker, so this is what makes the saved
     // state match what the user saw.
     if (serialNumbers.length === 0) {
+      // A shipped line keeps its units: clearing the picker never puts a sold unit back on the
+      // shelf (it went to the customer). Use Change serial to correct a wrong one.
+      if (targetStatus === "SOLD" && currentUnits.length > 0) return { serialUnitIds: currentUnits.map((u) => u.id) };
       if (item.serialsManuallySelected !== false) {
         item.serialsManuallySelected = false;
         await item.save({ transaction: t });
@@ -656,20 +669,45 @@ const reassignSerials = async ({ saleItemId, productId, serialNumbers, userId },
     // status/saleItemId in memory, so Sequelize sees no change and skips the save, leaving the
     // kept units released (AVAILABLE) in the DB and the line short of its serials.
     const keep = new Set(serialNumbers);
-    for (const unit of currentUnits) {
-      if (keep.has(unit.serialNumber)) continue;
+    const toRelease = currentUnits.filter((u) => !keep.has(u.serialNumber));
+    const toAdd = candidates.filter((u) => !currentIds.has(u.id));
+    // A shipped (SOLD) line can't drop below the units it shipped: an unpicked sold unit only goes
+    // back on the shelf when another unit replaces it, otherwise it would show as in stock while
+    // it's with the customer. Kept units keep their auto-picked flag; only Confirm clears it.
+    const releasing = targetStatus === "SOLD" ? toRelease.slice(0, toAdd.length) : toRelease;
+    const now = new Date();
+    for (const unit of releasing) {
       unit.status = "AVAILABLE";
       unit.saleItemId = null;
       if (targetStatus === "SOLD") unit.soldAt = null;
+      Object.assign(unit, CLEAR_PICK_FIELDS);
       await unit.save({ transaction: t });
     }
-    for (const unit of candidates) {
-      if (currentIds.has(unit.id)) continue;
+    for (const unit of toAdd) {
       unit.status = targetStatus;
       unit.saleItemId = saleItemId;
-      if (targetStatus === "SOLD") unit.soldAt = new Date();
+      if (targetStatus === "SOLD") unit.soldAt = now;
+      Object.assign(unit, CLEAR_PICK_FIELDS, { confirmedBy: userId || null, confirmedAt: now });
       await unit.save({ transaction: t });
     }
+
+    const history = [];
+    const paired = Math.min(releasing.length, toAdd.length);
+    for (let i = 0; i < Math.max(releasing.length, toAdd.length); i++) {
+      const from = releasing[i];
+      const to = toAdd[i];
+      history.push({
+        serialId: (to || from).id,
+        productId,
+        saleId: item.saleId,
+        saleItemId,
+        action: i < paired ? "SWAP" : to ? (targetStatus === "SOLD" ? "FILL" : "ASSIGN") : "RELEASE",
+        fromSerial: from ? from.serialNumber : null,
+        toSerial: to ? to.serialNumber : null,
+        userId: userId || null,
+      });
+    }
+    await logSerialHistory(history, { transaction: t });
 
     await StockMovement.create(
       {
@@ -687,7 +725,371 @@ const reassignSerials = async ({ saleItemId, productId, serialNumbers, userId },
       { transaction: t }
     );
 
+    await refreshSerialReview([saleItemId], { transaction: t });
     return { serialUnitIds: candidates.map((u) => u.id) };
+  });
+};
+
+// ---------------------------------------------------------------------------------------------
+// Serial auto-pick and review
+//
+// A SERIALIZED unit must never leave without a unit on record, or it keeps counting as in stock.
+// When a line ships with no serial picked, autoPickSerials takes the oldest AVAILABLE units and
+// flags them autoPicked. Someone then confirms or changes them (confirmSerial / swapSerial). If
+// there aren't enough units, the missing count is the line's serialShortfall (fillSerialShortfall).
+// Sale.needsSerialReview is true while any of this is outstanding.
+// ---------------------------------------------------------------------------------------------
+
+// How a unit came to be on a sale. Cleared whenever the unit leaves a sale.
+const CLEAR_PICK_FIELDS = Object.freeze({
+  autoPicked: false,
+  autoPickedAt: null,
+  autoPickedBy: null,
+  confirmedBy: null,
+  confirmedAt: null,
+});
+
+const logSerialHistory = async (rows, { transaction }) => {
+  if (!rows || rows.length === 0) return;
+  const at = new Date();
+  await SerialHistory.bulkCreate(rows.map((row) => ({ at, ...row })), { transaction });
+};
+
+// Oldest stock first: purchase date (falls back to when the unit was entered), then entry order.
+const FIFO_SERIAL_ORDER = [
+  [sequelize.literal("COALESCE(`SerialUnit`.`purchaseDate`, `SerialUnit`.`createdAt`)"), "ASC"],
+  ["createdAt", "ASC"],
+  ["id", "ASC"],
+];
+
+const httpError = (message, statusCode) => Object.assign(new Error(message), { statusCode });
+
+// Marks up to `count` of the oldest AVAILABLE units of a product SOLD on a sale line, flagged
+// autoPicked. Must run inside the caller's transaction (the same one that ships the line). The
+// rows are read FOR UPDATE: a unit another transaction is taking is waited on, then re-checked
+// and skipped once it's no longer AVAILABLE, and the query repeats until enough units are found
+// or none are left. So two sales can never get the same unit. Returns the units picked (may be
+// fewer than `count`; the caller records the difference as a shortfall).
+const autoPickSerials = async ({ productId, saleItemId, count, userId }, { transaction: t }) => {
+  if (!count || count <= 0) return [];
+  const picked = [];
+  const tried = new Set();
+  const now = new Date();
+  while (picked.length < count) {
+    const batch = await SerialUnit.findAll({
+      where: {
+        productId,
+        status: "AVAILABLE",
+        ...(tried.size ? { id: { [Op.notIn]: [...tried] } } : {}),
+      },
+      order: FIFO_SERIAL_ORDER,
+      limit: count - picked.length,
+      transaction: t,
+      lock: true,
+    });
+    if (batch.length === 0) break;
+    for (const unit of batch) {
+      tried.add(unit.id);
+      if (unit.status !== "AVAILABLE") continue;
+      Object.assign(unit, {
+        status: "SOLD",
+        saleItemId,
+        soldAt: now,
+        returnedAt: null,
+        autoPicked: true,
+        autoPickedAt: now,
+        autoPickedBy: userId || null,
+        confirmedBy: null,
+        confirmedAt: null,
+      });
+      await unit.save({ transaction: t });
+      picked.push(unit);
+    }
+  }
+
+  if (picked.length > 0) {
+    const item = await SaleItem.findByPk(saleItemId, { attributes: ["id", "saleId"], transaction: t });
+    await logSerialHistory(
+      picked.map((unit) => ({
+        serialId: unit.id,
+        productId,
+        saleId: item ? item.saleId : null,
+        saleItemId,
+        action: "AUTO_PICK",
+        toSerial: unit.serialNumber,
+        userId: userId || null,
+      })),
+      { transaction: t }
+    );
+    // Auto-picked units are real assignments: the Courier picker shows them as assigned, with
+    // their unconfirmed state carried on the unit (autoPicked), not on this line-level flag.
+    await SaleItem.update({ serialsManuallySelected: true }, { where: { id: saleItemId }, transaction: t });
+  }
+  return picked;
+};
+
+// Recomputes serialShortfall for the given lines and needsSerialReview for their sales. Call in
+// the same transaction after anything that changes which units a line holds or how many it shipped.
+const refreshSerialReview = async (saleItemIds, { transaction: t } = {}) => {
+  const ids = [...new Set((saleItemIds || []).map(Number).filter(Boolean))];
+  if (ids.length === 0) return;
+
+  const items = await SaleItem.findAll({
+    where: { id: ids },
+    include: [{ model: Product, attributes: ["id", "productType", "isMasterProduct"] }],
+    transaction: t,
+  });
+  const soldRows = await SerialUnit.findAll({
+    where: { saleItemId: ids, status: "SOLD" },
+    attributes: ["saleItemId", [sequelize.fn("COUNT", sequelize.col("id")), "count"]],
+    group: ["saleItemId"],
+    raw: true,
+    transaction: t,
+  });
+  const soldByItem = new Map(soldRows.map((r) => [r.saleItemId, parseInt(r.count, 10) || 0]));
+
+  for (const item of items) {
+    const tracked =
+      item.Product &&
+      item.Product.productType === "SERIALIZED" &&
+      !isNonInventoryProduct(item.Product) &&
+      item.fulfillmentStatus !== "CANCELLED";
+    const shortfall = tracked
+      ? Math.max(0, (item.fulfilledQuantity || 0) - (item.returnedQuantity || 0) - (soldByItem.get(item.id) || 0))
+      : 0;
+    if (item.serialShortfall !== shortfall) {
+      await SaleItem.update({ serialShortfall: shortfall }, { where: { id: item.id }, transaction: t });
+    }
+  }
+
+  for (const saleId of new Set(items.map((i) => i.saleId))) {
+    const [row] = await sequelize.query(
+      `SELECT s.status,
+              EXISTS (SELECT 1 FROM sells_items si
+                       WHERE si.saleId = s.id AND si.fulfillmentStatus <> 'CANCELLED' AND si.serialShortfall > 0) AS shortfall,
+              EXISTS (SELECT 1 FROM serial_units u JOIN sells_items si ON si.id = u.saleItemId
+                       WHERE si.saleId = s.id AND si.fulfillmentStatus <> 'CANCELLED'
+                         AND u.status = 'SOLD' AND u.autoPicked = 1) AS unconfirmed
+         FROM sells s WHERE s.id = :saleId`,
+      { replacements: { saleId }, type: sequelize.QueryTypes.SELECT, transaction: t }
+    );
+    if (!row) continue;
+    const needs = row.status !== "CANCELLED" && (Number(row.shortfall) > 0 || Number(row.unconfirmed) > 0);
+    await Sale.update({ needsSerialReview: needs }, { where: { id: saleId, needsSerialReview: !needs }, transaction: t });
+  }
+};
+
+// Makes sure every shipped unit of a SERIALIZED line has a unit on record, auto-picking the oldest
+// AVAILABLE units for any that don't. Used when a courier moves past Pending, and to repair lines
+// shipped before auto-pick existed (scripts/backfillAutoPickSerials.js). No-op for other products.
+const ensureSerialsForLine = async ({ saleItemId, userId }, { transaction } = {}) => {
+  return withTransaction(transaction, async (t) => {
+    const item = await SaleItem.findByPk(saleItemId, { transaction: t, lock: true });
+    if (!item || item.fulfillmentStatus === "CANCELLED") return [];
+    const product = await Product.findByPk(item.productId, { transaction: t });
+    if (!product || product.productType !== "SERIALIZED" || isNonInventoryProduct(product)) return [];
+
+    const sold = await SerialUnit.count({ where: { saleItemId: item.id, status: "SOLD" }, transaction: t });
+    const missing = (item.fulfilledQuantity || 0) - (item.returnedQuantity || 0) - sold;
+    const picked = missing > 0
+      ? await autoPickSerials({ productId: item.productId, saleItemId: item.id, count: missing, userId }, { transaction: t })
+      : [];
+    await refreshSerialReview([item.id], { transaction: t });
+    return picked;
+  });
+};
+
+// Every SERIALIZED line of a sale with its assigned units (auto-picked or confirmed), shortfall,
+// and the AVAILABLE units of that product that Change serial / Fill can choose from.
+const getSaleSerialLines = async (saleId, { transaction } = {}) => {
+  const items = await SaleItem.findAll({
+    where: { saleId },
+    include: [{ model: Product, attributes: ["id", "name", "productType", "isMasterProduct"] }],
+    order: [["id", "ASC"]],
+    transaction,
+  });
+  const lines = items.filter(
+    (i) => i.Product && i.Product.productType === "SERIALIZED" && !isNonInventoryProduct(i.Product)
+  );
+  if (lines.length === 0) return [];
+
+  const units = await SerialUnit.findAll({
+    where: { saleItemId: lines.map((l) => l.id), status: { [Op.in]: ["RESERVED", "SOLD"] } },
+    attributes: ["id", "serialNumber", "status", "saleItemId", "autoPicked", "autoPickedAt", "autoPickedBy", "confirmedBy", "confirmedAt"],
+    order: [["id", "ASC"]],
+    transaction,
+  });
+  const available = await SerialUnit.findAll({
+    where: { productId: [...new Set(lines.map((l) => l.productId))], status: "AVAILABLE" },
+    attributes: ["id", "serialNumber", "productId", "purchaseDate"],
+    order: FIFO_SERIAL_ORDER,
+    transaction,
+  });
+  const userIds = [...new Set(units.flatMap((u) => [u.autoPickedBy, u.confirmedBy]).filter(Boolean))];
+  const users = userIds.length ? await User.findAll({ where: { id: userIds }, attributes: ["id", "name"], transaction }) : [];
+  const userName = (id) => (id ? users.find((u) => u.id === id)?.name || null : null);
+
+  return lines.map((line) => ({
+    saleItemId: line.id,
+    productId: line.productId,
+    productName: line.Product.name,
+    quantity: line.quantity,
+    allocatedQuantity: line.allocatedQuantity,
+    fulfilledQuantity: line.fulfilledQuantity,
+    returnedQuantity: line.returnedQuantity,
+    fulfillmentStatus: line.fulfillmentStatus,
+    serialShortfall: line.serialShortfall,
+    units: units
+      .filter((u) => u.saleItemId === line.id)
+      .map((u) => ({
+        id: u.id,
+        serialNumber: u.serialNumber,
+        status: u.status,
+        autoPicked: u.autoPicked,
+        autoPickedAt: u.autoPickedAt,
+        autoPickedBy: u.autoPickedBy ? { id: u.autoPickedBy, name: userName(u.autoPickedBy) } : null,
+        confirmedAt: u.confirmedAt,
+        confirmedBy: u.confirmedBy ? { id: u.confirmedBy, name: userName(u.confirmedBy) } : null,
+      })),
+    available: available
+      .filter((u) => u.productId === line.productId)
+      .map((u) => ({ id: u.id, serialNumber: u.serialNumber, purchaseDate: u.purchaseDate })),
+  }));
+};
+
+// Loads a line for a serial correction: must exist, belong to the sale, and not be cancelled.
+const loadLineForSerialChange = async ({ saleId, saleItemId }, t) => {
+  const item = await SaleItem.findOne({ where: { id: saleItemId, saleId }, transaction: t, lock: true });
+  if (!item) throw httpError("Sale item not found", 404);
+  if (item.fulfillmentStatus === "CANCELLED") throw httpError("This sale item is cancelled", 400);
+  return item;
+};
+
+// "Confirm serial": the auto-picked unit is the one that actually went out.
+const confirmSerial = async ({ saleId, saleItemId, serialUnitId, userId }, { transaction } = {}) => {
+  return withTransaction(transaction, async (t) => {
+    const item = await loadLineForSerialChange({ saleId, saleItemId }, t);
+    const unit = await SerialUnit.findOne({
+      where: { id: serialUnitId, saleItemId: item.id, status: { [Op.in]: ["RESERVED", "SOLD"] } },
+      transaction: t,
+      lock: true,
+    });
+    if (!unit) throw httpError("That serial is not on this sale item", 404);
+
+    const now = new Date();
+    Object.assign(unit, { autoPicked: false, confirmedBy: userId || null, confirmedAt: now });
+    await unit.save({ transaction: t });
+    await logSerialHistory(
+      [{ serialId: unit.id, productId: unit.productId, saleId: item.saleId, saleItemId: item.id, action: "CONFIRM", toSerial: unit.serialNumber, userId: userId || null }],
+      { transaction: t }
+    );
+    await refreshSerialReview([item.id], { transaction: t });
+    return { saleId: item.saleId, saleItemId: item.id, serialUnitId: unit.id };
+  });
+};
+
+// "Change serial": replace a unit on the line with an AVAILABLE unit of the same product. The old
+// unit goes back on the shelf, the new one takes its status (SOLD/RESERVED) and is confirmed.
+const swapSerial = async ({ saleId, saleItemId, serialUnitId, newSerialUnitId, userId }, { transaction } = {}) => {
+  return withTransaction(transaction, async (t) => {
+    if (Number(serialUnitId) === Number(newSerialUnitId)) throw httpError("Pick a different serial", 400);
+    const item = await loadLineForSerialChange({ saleId, saleItemId }, t);
+    // Both rows locked together, in id order (deadlock-safe).
+    const rows = await SerialUnit.findAll({
+      where: { id: [Number(serialUnitId), Number(newSerialUnitId)] },
+      order: [["id", "ASC"]],
+      transaction: t,
+      lock: true,
+    });
+    const oldUnit = rows.find((u) => u.id === Number(serialUnitId));
+    const newUnit = rows.find((u) => u.id === Number(newSerialUnitId));
+    if (!oldUnit || oldUnit.saleItemId !== item.id || !["RESERVED", "SOLD"].includes(oldUnit.status)) {
+      throw httpError("That serial is not on this sale item", 404);
+    }
+    if (!newUnit || newUnit.productId !== item.productId) throw httpError("Pick a serial of the same product", 400);
+    if (newUnit.status !== "AVAILABLE") {
+      throw httpError(`Serial ${newUnit.serialNumber} is no longer available — pick another one`, 409);
+    }
+
+    const now = new Date();
+    const status = oldUnit.status;
+    const soldAt = oldUnit.soldAt;
+    Object.assign(oldUnit, { status: "AVAILABLE", saleItemId: null, soldAt: null }, CLEAR_PICK_FIELDS);
+    await oldUnit.save({ transaction: t });
+    Object.assign(newUnit, CLEAR_PICK_FIELDS, {
+      status,
+      saleItemId: item.id,
+      soldAt: status === "SOLD" ? soldAt || now : null,
+      returnedAt: null,
+      confirmedBy: userId || null,
+      confirmedAt: now,
+    });
+    await newUnit.save({ transaction: t });
+
+    await logSerialHistory(
+      [{ serialId: newUnit.id, productId: item.productId, saleId: item.saleId, saleItemId: item.id, action: "SWAP", fromSerial: oldUnit.serialNumber, toSerial: newUnit.serialNumber, userId: userId || null }],
+      { transaction: t }
+    );
+    await StockMovement.create(
+      {
+        productId: item.productId,
+        type: "ADJUSTMENT",
+        quantity: 0,
+        reservedDelta: 0,
+        referenceType: "saleItem",
+        referenceId: item.id,
+        createdBy: userId || null,
+        notes: `Serial changed on sale item #${item.id}: ${oldUnit.serialNumber} -> ${newUnit.serialNumber}`,
+      },
+      { transaction: t }
+    );
+    await refreshSerialReview([item.id], { transaction: t });
+    return { saleId: item.saleId, saleItemId: item.id, serialUnitId: newUnit.id };
+  });
+};
+
+// "Fill shortfall": put AVAILABLE units on shipped units that had no serial. Net stock is
+// unchanged: the shortfall already counted against stock, and each filled unit stops counting as
+// AVAILABLE.
+const fillSerialShortfall = async ({ saleId, saleItemId, serialUnitIds, userId }, { transaction } = {}) => {
+  return withTransaction(transaction, async (t) => {
+    const ids = [...new Set((serialUnitIds || []).map(Number).filter(Boolean))];
+    if (ids.length === 0) throw httpError("Pick at least one serial", 400);
+    const item = await loadLineForSerialChange({ saleId, saleItemId }, t);
+    await refreshSerialReview([item.id], { transaction: t });
+    await item.reload({ transaction: t });
+    if (item.serialShortfall <= 0) throw httpError("This sale item has no missing serials", 400);
+    if (ids.length > item.serialShortfall) {
+      throw httpError(`Only ${item.serialShortfall} serial(s) are missing on this sale item`, 400);
+    }
+
+    const units = await SerialUnit.findAll({ where: { id: ids }, order: [["id", "ASC"]], transaction: t, lock: true });
+    if (units.length !== ids.length) throw httpError("Serial not found", 404);
+    const wrong = units.find((u) => u.productId !== item.productId);
+    if (wrong) throw httpError(`Serial ${wrong.serialNumber} belongs to a different product`, 400);
+    const taken = units.filter((u) => u.status !== "AVAILABLE");
+    if (taken.length) {
+      throw httpError(`Serial(s) no longer available — pick others: ${taken.map((u) => u.serialNumber).join(", ")}`, 409);
+    }
+
+    const now = new Date();
+    for (const unit of units) {
+      Object.assign(unit, CLEAR_PICK_FIELDS, {
+        status: "SOLD",
+        saleItemId: item.id,
+        soldAt: now,
+        returnedAt: null,
+        confirmedBy: userId || null,
+        confirmedAt: now,
+      });
+      await unit.save({ transaction: t });
+    }
+    await logSerialHistory(
+      units.map((u) => ({ serialId: u.id, productId: item.productId, saleId: item.saleId, saleItemId: item.id, action: "FILL", toSerial: u.serialNumber, userId: userId || null })),
+      { transaction: t }
+    );
+    await refreshSerialReview([item.id], { transaction: t });
+    return { saleId: item.saleId, saleItemId: item.id, serialUnitIds: units.map((u) => u.id) };
   });
 };
 
@@ -1094,6 +1496,7 @@ const updateSerialStatus = async ({ serialUnitId, status, userId, notes }, { tra
     const fromStatus = unit.status;
     unit.status = status;
     unit.notes = notes || unit.notes;
+    if (status === "AVAILABLE") Object.assign(unit, CLEAR_PICK_FIELDS);
     await unit.save({ transaction: t });
 
     await StockMovement.create(
@@ -1171,6 +1574,10 @@ const applySerialAssignment = async (unit, { status, saleItemId, userId }, { tra
   const fromItemId = unit.saleItemId;
   if (fromStatus === status && (fromItemId || null) === targetItemId) return null;
   let filledBackorderItem = null;
+  // Set when this unit is explicitly put on a sale line (and any unit it pushed out).
+  let joined = false;
+  let targetSaleId = null;
+  const swappedOut = [];
 
   if (targetItemId) {
     const item = await SaleItem.findByPk(targetItemId, {
@@ -1188,6 +1595,7 @@ const applySerialAssignment = async (unit, { status, saleItemId, userId }, { tra
       err.statusCode = 400;
       throw err;
     }
+    targetSaleId = item.saleId;
 
     const joiningLine = SALE_LINKED_SERIAL_STATUSES.includes(status) &&
       !(SALE_LINKED_SERIAL_STATUSES.includes(fromStatus) && fromItemId === item.id);
@@ -1213,21 +1621,27 @@ const applySerialAssignment = async (unit, { status, saleItemId, userId }, { tra
         err.statusCode = 400;
         throw err;
       } else if (others.length >= required) {
-        if (item.serialsManuallySelected !== false) {
+        const unverified = others.filter((u) => u.autoPicked);
+        if (item.serialsManuallySelected !== false && unverified.length === 0) {
           const err = new Error(
             `${item.Sale?.customerName || "This sale"} already has all ${required} serial number(s) for this product — remove one first`
           );
           err.statusCode = 409;
           throw err;
         }
-        // FIFO-held placeholders — release just enough to make room for the explicit pick.
-        for (const extra of others.slice(0, others.length - required + 1)) {
+        // Full line: this explicit pick replaces an unconfirmed auto-picked unit (or a legacy
+        // FIFO-held placeholder), which goes back on the shelf.
+        const pool = unverified.length ? unverified : others;
+        for (const extra of pool.slice(0, others.length - required + 1)) {
           extra.status = "AVAILABLE";
           extra.saleItemId = null;
           extra.soldAt = null;
+          Object.assign(extra, CLEAR_PICK_FIELDS);
           await extra.save({ transaction: t });
+          swappedOut.push(extra);
         }
       }
+      joined = true;
       if (item.serialsManuallySelected !== true) {
         item.serialsManuallySelected = true;
         await item.save({ transaction: t });
@@ -1278,7 +1692,24 @@ const applySerialAssignment = async (unit, { status, saleItemId, userId }, { tra
   if (status === "SOLD") unit.soldAt = unit.soldAt || new Date();
   else if (status === "AVAILABLE" || status === "RESERVED") unit.soldAt = null;
   if (status === "RETURNED") unit.returnedAt = unit.returnedAt || new Date();
+  // Picked by hand from Inventory = confirmed; back on the shelf = no pick state at all.
+  if (joined) Object.assign(unit, CLEAR_PICK_FIELDS, { confirmedBy: userId || null, confirmedAt: new Date() });
+  else if (status === "AVAILABLE") Object.assign(unit, CLEAR_PICK_FIELDS);
   await unit.save({ transaction: t });
+
+  if (joined) {
+    await logSerialHistory(
+      swappedOut.length
+        ? swappedOut.map((out) => ({ serialId: unit.id, productId: unit.productId, saleId: targetSaleId, saleItemId: targetItemId, action: "SWAP", fromSerial: out.serialNumber, toSerial: unit.serialNumber, userId: userId || null }))
+        : [{ serialId: unit.id, productId: unit.productId, saleId: targetSaleId, saleItemId: targetItemId, action: status === "SOLD" ? "FILL" : "ASSIGN", toSerial: unit.serialNumber, userId: userId || null }],
+      { transaction: t }
+    );
+  } else if (fromItemId && status === "AVAILABLE") {
+    await logSerialHistory(
+      [{ serialId: unit.id, productId: unit.productId, saleItemId: fromItemId, action: "RELEASE", fromSerial: unit.serialNumber, userId: userId || null }],
+      { transaction: t }
+    );
+  }
 
   await StockMovement.create(
     {
@@ -1299,6 +1730,7 @@ const applySerialAssignment = async (unit, { status, saleItemId, userId }, { tra
     await recomputeItemAndSaleStatus(filledBackorderItem, { transaction: t });
     await recheckCourierForAllocatedItem(filledBackorderItem, { userId, transaction: t });
   }
+  await refreshSerialReview([fromItemId, targetItemId], { transaction: t });
   return unit;
 };
 
@@ -1406,6 +1838,15 @@ module.exports = {
   writeOffReservation,
   fulfillStock,
   reassignSerials,
+  CLEAR_PICK_FIELDS,
+  logSerialHistory,
+  autoPickSerials,
+  ensureSerialsForLine,
+  refreshSerialReview,
+  getSaleSerialLines,
+  confirmSerial,
+  swapSerial,
+  fillSerialShortfall,
   expectedSerialCount,
   isShipmentGroupReady,
   tryFulfillReadyGroup,

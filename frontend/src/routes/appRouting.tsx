@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components -- route table of lazy() pages; nothing here is hot-reloaded */
 import { lazy, Suspense } from "react";
 import { RouterProvider, createBrowserRouter } from "react-router-dom";
 import { Routing } from "./routing";

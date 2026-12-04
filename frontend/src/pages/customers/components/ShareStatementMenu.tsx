@@ -53,7 +53,8 @@ const ShareStatementMenu = ({ customerId, customerName, customerPhone, balance, 
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
-    } catch (err: any) {
+    } catch (caught) {
+      const err = caught as { response?: { data?: unknown & { message?: string } }; message?: string };
       toast.error(err.response?.data?.message || "Failed to download statement");
     } finally {
       setIsDownloading(false);

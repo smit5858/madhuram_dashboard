@@ -10,8 +10,8 @@ interface FormikPhoneInputProps {
         onBlur: React.FocusEventHandler;
     };
     form: {
-        touched: any;
-        errors: any;
+        touched: object;
+        errors: object;
         setFieldValue: (field: string, value: string) => void;
     };
     label?: string;

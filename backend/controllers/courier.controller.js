@@ -14,7 +14,9 @@ const { createIncomeForCourier, syncIncomeForCourierUpdate, removeIncomeForCouri
 const COURIER_STATUSES = ["PENDING", "WAITING_FOR_STOCK", "IN_PROGRESS", "OUT_FOR_DELIVERY", "DONE"];
 const STATUS_RANK = { PENDING: 0, WAITING_FOR_STOCK: 1, IN_PROGRESS: 2, OUT_FOR_DELIVERY: 3, DONE: 4 };
 const DELIVERY_MODES = ["OFFICE_PICKUP", "COURIER"];
-const ASSIGNMENT_STATUSES = ["all", "assigned", "unassigned"];
+// "review" = rows of sales flagged needsSerialReview (auto-picked serial not yet confirmed, or a
+// shipped unit with no serial at all — see inventory.service.js#refreshSerialReview).
+const ASSIGNMENT_STATUSES = ["all", "assigned", "unassigned", "review"];
 
 // Per-unit serial assignment of every serialized (catalog, non-cancelled) sale line, as one row
 // per SaleItem with `required` and `assigned` unit counts. Mirrors getCourierSerials exactly so
@@ -79,7 +81,7 @@ const SALE_ITEM_INCLUDE = {
   model: SaleItem,
   attributes: ["id", "quantity", "allocatedQuantity", "fulfilledQuantity", "backorderedQuantity", "fulfillmentStatus"],
 };
-const SALE_INCLUDE = { model: Sale, attributes: ["id", "invoiceNumber", "customerName"] };
+const SALE_INCLUDE = { model: Sale, attributes: ["id", "invoiceNumber", "customerName", "needsSerialReview"] };
 
 // Export-only include: pulls serial numbers via the linked SaleItem for the export's Serial
 // Number column. Kept separate from SALE_ITEM_INCLUDE so the regular list fetch (used on every
@@ -147,11 +149,15 @@ const applyCourierFilters = async (scopeWhere, query) => {
       err.statusCode = 400;
       throw err;
     }
-    where.saleItemId = {
-      [Op.in]: sequelize.literal(
-        `(SELECT x.saleItemId FROM (${SERIAL_ASSIGNMENT_SQL}) x WHERE ${ASSIGNMENT_CONDITION[query.assignmentStatus]})`
-      ),
-    };
+    if (query.assignmentStatus === "review") {
+      where.saleId = { [Op.in]: sequelize.literal("(SELECT s.id FROM sells s WHERE s.needsSerialReview = 1)") };
+    } else {
+      where.saleItemId = {
+        [Op.in]: sequelize.literal(
+          `(SELECT x.saleItemId FROM (${SERIAL_ASSIGNMENT_SQL}) x WHERE ${ASSIGNMENT_CONDITION[query.assignmentStatus]})`
+        ),
+      };
+    }
     where[Op.and] = [...(where[Op.and] || []), { status: { [Op.ne]: "CANCELLED" } }];
   }
 
@@ -492,7 +498,7 @@ exports.getCourierSerials = async (req, res) => {
     const held = saleItemIds.length
       ? await SerialUnit.findAll({
           where: { saleItemId: saleItemIds, status: { [Op.in]: ["RESERVED", "SOLD"] } },
-          attributes: ["id", "serialNumber", "status", "saleItemId", "productId"],
+          attributes: ["id", "serialNumber", "status", "saleItemId", "productId", "autoPicked"],
           order: [["id", "ASC"]],
         })
       : [];
@@ -524,6 +530,7 @@ exports.getCourierSerials = async (req, res) => {
           id: u.id,
           serialNumber: u.serialNumber,
           status: u.status,
+          autoPicked: !!u.autoPicked,
         }));
         const availableForItem = [
           ...(autoHeld ? heldUnits : []),
@@ -551,6 +558,8 @@ exports.getCourierSerials = async (req, res) => {
           requiredCount: isSerialized ? inventoryService.expectedSerialCount(item) || heldUnits.length : 0,
           assigned: isSerialized ? assigned : [],
           available: isSerialized ? availableForItem : [],
+          saleId: item.saleId,
+          serialShortfall: isSerialized ? item.serialShortfall || 0 : 0,
         };
       })
       .filter(Boolean);
@@ -781,6 +790,12 @@ exports.updateCourier = async (req, res) => {
 
     await courier.save({ transaction: t });
 
+    // Leaving Pending means the goods are going out: any shipped unit still without a serial gets
+    // the oldest AVAILABLE unit auto-picked now (see inventoryService.ensureSerialsForLine).
+    if (courier.saleItemId && courier.status !== previousStatus && STATUS_RANK[courier.status] > STATUS_RANK.WAITING_FOR_STOCK) {
+      await inventoryService.ensureSerialsForLine({ saleItemId: courier.saleItemId, userId: user.id }, { transaction: t });
+    }
+
     // charge/freePickup/entryDate/direction/status(CANCELLED via order cancellation) can all
     // move this record in or out of the current Courier Charge sum — recalc both the old and
     // new entryDate's month to be safe.
@@ -893,6 +908,10 @@ exports.updateCourierBySale = async (req, res) => {
           courier.completedDate = today;
         }
         await courier.save({ transaction: t });
+        // Same auto-pick on leaving Pending as updateCourier.
+        if (courier.saleItemId && STATUS_RANK[courier.status] > STATUS_RANK.WAITING_FOR_STOCK) {
+          await inventoryService.ensureSerialsForLine({ saleItemId: courier.saleItemId, userId: user.id }, { transaction: t });
+        }
       }
     }
 
@@ -965,7 +984,7 @@ exports.deleteCourierBySale = async (req, res) => {
     }
 
     const entryDates = groupRows.map((c) => c.entryDate);
-    await Courier.destroy({ where: { saleId }, transaction: t });
+    await Courier.destroy({ where: { saleId }, transaction: t, force: true });
     await recalculateCourierChargeForDates(entryDates, { transaction: t });
     // Reserved units on these lines would otherwise stay locked forever — see
     // inventoryService.fulfillCourierlessAllocations.
@@ -1296,7 +1315,7 @@ exports.deleteCourier = async (req, res) => {
     // incomeSync.service.js#removeIncomeForCourier.
     const removedIncomeDate = await removeIncomeForCourier(courier.id, { transaction: t });
     const { saleItemId, shipmentGroupId } = courier;
-    await courier.destroy({ transaction: t });
+    await courier.destroy({ transaction: t, force: true });
     await recalculateCourierChargeForDates([entryDate], { transaction: t });
     if (saleItemId) {
       // The deleted line no longer waits on its shipment group, and the group may have been

@@ -40,6 +40,16 @@ const SALES_EXPORT_COLUMNS = [
   { key: "collectedAmount", header: "Collected Amount", width: 16, pdfWidth: 60, get: (s) => Number(s.collectedAmount || 0).toFixed(2) },
   { key: "pendingAmount", header: "Pending Amount", width: 15, pdfWidth: 60, get: (s) => Number(s.pendingAmount || 0).toFixed(2) },
   { key: "status", header: "Status", width: 14, pdfWidth: 55, get: (s) => s.status || "" },
+  { key: "cancelledBy", header: "Cancelled By", width: 16, pdfWidth: 55, get: (s) => (s.status === "CANCELLED" ? s.canceller?.name || "" : "") },
+  { key: "cancelledAt", header: "Cancelled On", width: 14, pdfWidth: 55, get: (s) => (s.cancelledAt ? dayjs(s.cancelledAt).format("DD-MM-YYYY") : "") },
+  { key: "cancelReason", header: "Cancel Reason", width: 28, pdfWidth: 90, get: (s) => s.cancelReason || "" },
+  {
+    key: "restocked",
+    header: "Restocked",
+    width: 11,
+    pdfWidth: 45,
+    get: (s) => (s.status === "CANCELLED" && s.restocked !== null && s.restocked !== undefined ? (s.restocked ? "Yes" : "No") : ""),
+  },
   { key: "createdAt", header: "Date", width: 14, pdfWidth: 55, get: (s) => (s.createdAt ? dayjs(s.createdAt).format("DD-MM-YYYY") : "") },
 ];
 
@@ -111,7 +121,12 @@ function generateSalesPdf(sales, res) {
   res.setHeader("Content-Disposition", `attachment; filename="sales-export-${Date.now()}.pdf"`);
   doc.pipe(res);
 
-  const pdfColumns = SALES_EXPORT_COLUMNS.filter((c) => c.pdfWidth);
+  // Scale the declared widths down proportionally so every column fits the printable page width.
+  const declaredColumns = SALES_EXPORT_COLUMNS.filter((c) => c.pdfWidth);
+  const printableWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+  const declaredTotal = declaredColumns.reduce((sum, c) => sum + c.pdfWidth, 0);
+  const widthScale = Math.min(1, printableWidth / declaredTotal);
+  const pdfColumns = declaredColumns.map((c) => ({ ...c, pdfWidth: c.pdfWidth * widthScale }));
   const startX = doc.page.margins.left;
   const rowHeight = 18;
   let y;

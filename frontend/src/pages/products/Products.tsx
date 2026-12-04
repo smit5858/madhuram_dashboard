@@ -46,6 +46,8 @@ import inventoryService, {
   type SerialStatus,
 } from "../../services/inventory.service";
 import AddressAutocompleteInput from "@/shared/components/AddressAutocompleteInput";
+import AutoPickedBadge from "@/shared/components/serials/AutoPickedBadge";
+import SerialReviewModal from "@/shared/components/serials/SerialReviewModal";
 import { getTodayISODate, formatDisplayDate } from "@/shared/utils/date";
 import {
   productFilterSchema,
@@ -213,25 +215,18 @@ const QuickAddDealerModal = ({
 }) => {
   const queryClient = useQueryClient();
   const [apiError, setApiError] = useState<string | null>(null);
-  const [formValues, setFormValues] = useState<CreateDealerFormValues>(EMPTY_DEALER_FORM_VALUES);
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    if (mode === "edit" && dealerId) {
-      const existing = queryClient.getQueryData<DealerListResponse>(["dealers"]) as { data?: { data?: DealerData[] } } | undefined;
-      const match = existing?.data?.data?.find((dealer) => dealer.id === dealerId) ?? null;
-      setFormValues({
-        name: match?.name ?? "",
-        phone: match?.phone ?? "",
-        email: match?.email ?? "",
-        website: match?.website ?? "",
-        address: match?.address ?? "",
-      });
-      return;
-    }
-
-    setFormValues(EMPTY_DEALER_FORM_VALUES);
+  // Derived (not effect + setState) so the form has the right values on its first render.
+  const formValues = useMemo<CreateDealerFormValues>(() => {
+    if (!isOpen || mode !== "edit" || !dealerId) return EMPTY_DEALER_FORM_VALUES;
+    const existing = queryClient.getQueryData<DealerListResponse>(["dealers"]) as { data?: { data?: DealerData[] } } | undefined;
+    const match = existing?.data?.data?.find((dealer) => dealer.id === dealerId) ?? null;
+    return {
+      name: match?.name ?? "",
+      phone: match?.phone ?? "",
+      email: match?.email ?? "",
+      website: match?.website ?? "",
+      address: match?.address ?? "",
+    };
   }, [isOpen, mode, dealerId, queryClient]);
 
   const createDealerMutation = useMutation({
@@ -954,6 +949,7 @@ const EditSerialUnitModal = ({
  *  (see serialUnit.model.js), so a query can legitimately match units on more than one
  *  product — the user picks which match they meant before the full timeline loads. */
 const SerialLookupModal = ({ onClose }: { onClose: () => void }) => {
+  const [reviewSaleId, setReviewSaleId] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebounce(query, 400);
   const [selectedSerialId, setSelectedSerialId] = useState<number | null>(null);
@@ -1047,6 +1043,7 @@ const SerialLookupModal = ({ onClose }: { onClose: () => void }) => {
                   <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold border ${SERIAL_STATUS_BADGE_CLASS[m.status]}`}>
                     {m.status}
                   </span>
+                  {m.autoPicked && <AutoPickedBadge compact />}
                 </button>
               ))}
             </div>
@@ -1067,6 +1064,16 @@ const SerialLookupModal = ({ onClose }: { onClose: () => void }) => {
                   {detail.status}
                 </span>
               </div>
+              {detail.autoPicked && (
+                <div className="mt-2 flex items-center gap-2">
+                  <AutoPickedBadge />
+                  {detail.saleId && (
+                    <button type="button" onClick={() => setReviewSaleId(detail.saleId ?? null)} className="text-[11px] font-semibold text-amber-800 underline hover:text-amber-900">
+                      Review serial
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             <ol className="space-y-3">
@@ -1122,6 +1129,7 @@ const SerialLookupModal = ({ onClose }: { onClose: () => void }) => {
           </div>
         )}
       </div>
+      {reviewSaleId !== null && <SerialReviewModal saleId={reviewSaleId} onClose={() => setReviewSaleId(null)} />}
     </div>
   );
 };
@@ -1185,6 +1193,7 @@ const Products = () => {
   const [shareProduct, setShareProduct] = useState<ProductData | null>(null);
   const [unitSearchQuery, setUnitSearchQuery] = useState("");
   const [editingSerialUnit, setEditingSerialUnit] = useState<SerialUnitDetail | null>(null);
+  const [reviewSerialSaleId, setReviewSerialSaleId] = useState<number | null>(null);
   const [receiveStockProduct, setReceiveStockProduct] = useState<ProductData | null>(null);
   const [isSerialLookupOpen, setIsSerialLookupOpen] = useState(false);
   const [dealerQuickAdd, setDealerQuickAdd] = useState<{
@@ -2406,6 +2415,16 @@ const Products = () => {
                                           <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold border ${SERIAL_STATUS_BADGE_CLASS[u.status]}`}>
                                             {u.status}
                                           </span>
+                                          {u.autoPicked && (
+                                            <span className="ml-1 inline-flex items-center gap-1">
+                                              <AutoPickedBadge compact />
+                                              {u.saleId && (
+                                                <button type="button" onClick={() => setReviewSerialSaleId(u.saleId ?? null)} className="text-[10px] font-semibold text-amber-800 underline hover:text-amber-900">
+                                                  Review
+                                                </button>
+                                              )}
+                                            </span>
+                                          )}
                                         </td>
                                         <td className="py-1.5 pr-3 whitespace-nowrap">
                                           {isSold || u.status === "RESERVED" ? (
@@ -2497,6 +2516,7 @@ const Products = () => {
       )}
 
       {isSerialLookupOpen && <SerialLookupModal onClose={() => setIsSerialLookupOpen(false)} />}
+      {reviewSerialSaleId !== null && <SerialReviewModal saleId={reviewSerialSaleId} onClose={() => setReviewSerialSaleId(null)} />}
 
       {shareProduct && (
         <ProductShareModal

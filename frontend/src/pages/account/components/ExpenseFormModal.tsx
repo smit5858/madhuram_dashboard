@@ -15,6 +15,11 @@ import { PAYMENT_METHOD_OPTIONS } from "@/shared/constants/paymentMethod";
 import { getTodayISODate } from "@/shared/utils/date";
 import { normalizePhoneDigits, formatPhoneDisplay } from "@/shared/utils/phone";
 
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 const needsBankAccount = (paymentMethod?: string) => paymentMethod === "BankTransfer" || paymentMethod === "UPI";
 
 interface ExpenseFormModalProps {
@@ -123,7 +128,7 @@ const ExpenseFormModal = ({ entry, onClose }: ExpenseFormModalProps) => {
       queryClient.invalidateQueries({ queryKey: ["daily-balances"] });
       onClose();
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to save expense");
     },
   });

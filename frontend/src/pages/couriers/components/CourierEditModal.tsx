@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Field, Form, Formik } from "formik";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
-import { XCircle } from "lucide-react";
+import { ShieldCheck, XCircle } from "lucide-react";
 import courierService, { type CourierData } from "../../../services/courier.service";
 import courierCompanyService from "../../../services/courierCompany.service";
 import saleService from "../../../services/sells.service";
@@ -18,6 +18,13 @@ import { COURIER_COMPANY_OTHER } from "../../../shared/constants/courierCompanie
 import { SHIPMENT_TYPE_LABEL, type ShipmentType } from "../../../shared/constants/courierStatus";
 import { DELIVERY_MODE_OPTIONS, type DeliveryMode } from "../../../shared/constants/deliveryMode";
 import { getTodayISODate } from "../../../shared/utils/date";
+import AutoPickedBadge from "../../../shared/components/serials/AutoPickedBadge";
+import SerialReviewModal from "../../../shared/components/serials/SerialReviewModal";
+
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
 
 const SHIPMENT_TYPE_OPTIONS = (Object.keys(SHIPMENT_TYPE_LABEL) as ShipmentType[]).map((value) => ({
     value,
@@ -65,6 +72,8 @@ const CourierEditModal = ({ courier, direction, onClose }: CourierEditModalProps
 
     const initialCompanyIsOther =
         !!courier?.courierName && !companies.some((c) => c.name === courier.courierName);
+    // Sale line whose serials are open in the review modal (Confirm / Change serial / Fill).
+    const [reviewSaleItemId, setReviewSaleItemId] = useState<number | null>(null);
     const [otherCompanyName, setOtherCompanyName] = useState(initialCompanyIsOther ? courier?.courierName || "" : "");
 
     // Sale-linked couriers (direction OUT, created by order.service.js#createOrder) get one
@@ -116,6 +125,9 @@ const CourierEditModal = ({ courier, direction, onClose }: CourierEditModalProps
             // Assigned units first (stable order), then the other AVAILABLE units of this product.
             serialOptions: [...currentSerials, ...line.available.map((u) => u.serialNumber)],
             backorderedQuantity: line.backorderedQuantity,
+            saleId: line.saleId ?? courier?.saleId ?? null,
+            autoPickedSerials: line.assigned.filter((u) => u.autoPicked).map((u) => u.serialNumber),
+            serialShortfall: line.serialShortfall ?? 0,
         };
     });
 
@@ -136,7 +148,7 @@ const CourierEditModal = ({ courier, direction, onClose }: CourierEditModalProps
             queryClient.invalidateQueries({ queryKey: ["courier-charge"] });
             onClose();
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to save courier record");
         },
     });
@@ -193,7 +205,7 @@ const CourierEditModal = ({ courier, direction, onClose }: CourierEditModalProps
             // conflicting product's serial and retry — the rows that already saved are no-ops
             // on resubmit since reassignSerials short-circuits when the selection is unchanged.
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to update courier shipment");
         },
     });
@@ -205,7 +217,7 @@ const CourierEditModal = ({ courier, direction, onClose }: CourierEditModalProps
             queryClient.invalidateQueries({ queryKey: ["couriers"] });
             onClose();
         },
-        onError: (err: any) => {
+        onError: (err: ApiErrorLike) => {
             toast.error(err.response?.data?.message || err.message || "Failed to update shipment type");
         },
     });
@@ -548,6 +560,31 @@ const CourierEditModal = ({ courier, direction, onClose }: CourierEditModalProps
                                                         <span className="text-sm font-semibold text-slate-800">{row.name}</span>
                                                         <span className="text-xs font-medium text-slate-500">Qty: {row.quantity ?? "—"}</span>
                                                     </div>
+                                                    {row.isSerialized && (row.autoPickedSerials.length > 0 || row.serialShortfall > 0) && (
+                                                        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-2 py-1.5 text-[11px] text-amber-900">
+                                                            {row.autoPickedSerials.length > 0 && (
+                                                                <>
+                                                                    <AutoPickedBadge compact />
+                                                                    <span className="font-mono">{row.autoPickedSerials.join(", ")}</span>
+                                                                </>
+                                                            )}
+                                                            {row.serialShortfall > 0 && (
+                                                                <span className="font-semibold">
+                                                                    {row.serialShortfall} shipped unit{row.serialShortfall > 1 ? "s" : ""} without a serial
+                                                                </span>
+                                                            )}
+                                                            {row.saleId && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setReviewSaleItemId(row.saleItemId)}
+                                                                    className="ml-auto inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white px-2 py-0.5 font-semibold text-amber-800 hover:bg-amber-100"
+                                                                >
+                                                                    <ShieldCheck className="h-3 w-3" />
+                                                                    Review serials
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    )}
                                                     {row.isNonInventory ? (
                                                         <div className="mt-2">
                                                             <Field
@@ -617,6 +654,13 @@ const CourierEditModal = ({ courier, direction, onClose }: CourierEditModalProps
                     )}
                 </Formik>
             </div>
+            {reviewSaleItemId !== null && (courier?.saleId ?? null) !== null && (
+                <SerialReviewModal
+                    saleId={productRows.find((r) => r.saleItemId === reviewSaleItemId)?.saleId ?? courier!.saleId!}
+                    saleItemIds={[reviewSaleItemId]}
+                    onClose={() => setReviewSaleItemId(null)}
+                />
+            )}
         </div>
     );
 };

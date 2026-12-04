@@ -29,11 +29,13 @@ import CancelSaleModal from "@/shared/components/CancelSaleModal";
 import StockShortageModal, { type StockShortageItem } from "@/pages/sells/components/StockShortageModal";
 import QuickAddProductModal, { type QuickAddProductResult } from "@/pages/sells/components/QuickAddProductModal";
 import SaleInvoiceModal from "@/pages/sells/components/SaleInvoiceModal";
+import SaleCancellationDetails, { CancelledSaleBadge } from "@/pages/sells/components/SaleCancellationDetails";
+import SaleSerialReview from "@/shared/components/serials/SaleSerialReview";
 import ProductSearchSelect from "@/pages/sells/components/ProductSearchSelect";
 import PaymentsEditor from "@/pages/sells/components/PaymentsEditor";
 import { validatePaymentRows, sumPaymentRows, needsBankAccount, PAYMENT_ENTRY_METHODS, type PaymentRow, type PaymentEntryMethod } from "@/pages/sells/utils/paymentRows";
 import { blurNumberInputOnWheel } from "@/shared/utils/input";
-import { formatDisplayDate, getFirstOfMonthISODate, getTodayISODate } from "@/shared/utils/date";
+import { formatDisplayDate, getBusinessISODate, getFirstOfMonthISODate } from "@/shared/utils/date";
 import { normalizePhoneDigits, formatPhoneDisplay } from "@/shared/utils/phone";
 import { FEED_BATCH_SIZE } from "@/shared/constants/pagination";
 import { flattenUniqueById, getNextPageParam } from "@/shared/utils/pagination";
@@ -185,13 +187,16 @@ const Sells = () => {
   // pre-filtered (e.g. ?status=PENDING).
   const [searchParams, setSearchParams] = useSearchParams();
   const initialStatus = searchParams.get("status") || "";
+  // ?serialReview=1 (the sidebar's serial-review badge) opens the list on every sale needing
+  // serial review, across all dates.
+  const initialSerialReview = searchParams.get("serialReview") === "1";
 
   // Filters State
-  // Defaults to today's sales: the date pickers start on today, and Reset goes back to today.
-  const [today] = useState(getTodayISODate);
+  // Defaults to the current business day's sales (after 6 PM that is tomorrow, Saturday after
+  // 6 PM Monday — see getBusinessISODate): the date pickers start on it, and Reset goes back to it.
+  const [today] = useState(getBusinessISODate);
   const [appliedFilters, setAppliedFilters] = useState<SalesFilters>({
-    startDate: today,
-    endDate: today,
+    ...(initialSerialReview ? { needsSerialReview: true } : { startDate: today, endDate: today }),
     ...(initialStatus ? { status: initialStatus } : {}),
   });
   const [isExportOpen, setIsExportOpen] = useState(false);
@@ -203,7 +208,7 @@ const Sells = () => {
   const totalsFilters: SalesFilters = {
     ...appliedFilters,
     page: undefined,
-    ...(hasDateFilter ? {} : { startDate: getFirstOfMonthISODate(), endDate: getTodayISODate() }),
+    ...(hasDateFilter ? {} : { startDate: getFirstOfMonthISODate(), endDate: today }),
   };
   const totalsPeriodLabel =
     appliedFilters.startDate === today && appliedFilters.endDate === today
@@ -423,16 +428,17 @@ const Sells = () => {
   const [manualSellingAmount, setManualSellingAmount] = useState<string>("0");
   const [sellingAmountManuallyEdited, setSellingAmountManuallyEdited] = useState(false);
   const [notes, setNotes] = useState("");
-  // The date this sale actually happened on — defaults to today, editable, and shows the saved
+  // The date this sale counts toward — defaults to the business day (after 6 PM → next day,
+  // Saturday after 6 PM → Monday), editable, and shows the saved
   // value again when reopening an existing sale in Edit (see openEditModal).
-  const [saleDate, setSaleDate] = useState(getTodayISODate());
+  const [saleDate, setSaleDate] = useState(getBusinessISODate);
   // Checked by default so the existing courier-entry behavior is unchanged unless the user
   // explicitly opts out (e.g. a walk-in sale that isn't shipped). On Edit, this is re-initialized
   // from the sale's actual current state (see openEditModal) instead of always defaulting true.
   const [createCourierEntry, setCreateCourierEntry] = useState(true);
 
-  // Cancel-sale confirmation (with the defective/write-off option) — id of the sale awaiting confirmation.
-  const [cancelSaleId, setCancelSaleId] = useState<number | null>(null);
+  // Cancel-sale dialog (restock / write-off) — the sale awaiting confirmation.
+  const [saleToCancel, setSaleToCancel] = useState<SaleData | null>(null);
   // Starts empty rather than with one blank placeholder row — an untouched placeholder used to
   // count as "row #1" (inflating Products Included, and getting caught by the "select a product
   // for row #1" validation the moment a Quick Add Product was added alongside it). The empty
@@ -662,26 +668,6 @@ const Sells = () => {
       saleService.updateSaleItem(saleId, itemId, data),
   });
 
-  // Mutation: Delete Sale
-  const deleteSaleMutation = useMutation({
-    mutationFn: ({ id, defective, reason }: { id: number; defective?: boolean; reason?: string }) =>
-      saleService.deleteSale(id, { defective, reason }),
-    onSuccess: (res) => {
-      toast.success(res.data?.message || "Sale cancelled successfully");
-      queryClient.invalidateQueries({ queryKey: ["sells"] });
-      queryClient.invalidateQueries({ queryKey: ["sells-totals"] });
-      // Cancelling releases/returns stock — the products catalog (available counts shown in
-      // the item picker) must be refetched or it keeps showing the stale reserved/sold figure.
-      queryClient.invalidateQueries({ queryKey: ["products"] });
-      setCancelSaleId(null);
-    },
-    onError: (err: ApiErrorLike) => {
-      toast.error(
-        err.response?.data?.message || err.message || "Failed to delete sale"
-      );
-    },
-  });
-
   // Query: full sale detail (items with fulfillment/courier breakdown + payment history) —
   // the list query above only returns summary fields, so the detail modal fetches by id.
   const { data: saleDetailResponse, isFetching: isDetailLoading } = useQuery({
@@ -792,7 +778,7 @@ const Sells = () => {
     setManualSellingAmount("0");
     setSellingAmountManuallyEdited(false);
     setNotes("");
-    setSaleDate(getTodayISODate());
+    setSaleDate(getBusinessISODate());
     setCreateCourierEntry(true);
     setItems([]);
     setOriginalItemsById({});
@@ -826,7 +812,7 @@ const Sells = () => {
     setCourierName(courierNameIsOther ? COURIER_COMPANY_OTHER : savedCourierName);
     setOtherCourierName(courierNameIsOther ? savedCourierName : "");
     setCourierCharge(String(sale.courierCharge ?? 0));
-    setSaleDate(sale.saleDate || (sale.createdAt ? sale.createdAt.slice(0, 10) : getTodayISODate()));
+    setSaleDate(sale.saleDate || (sale.createdAt ? sale.createdAt.slice(0, 10) : getBusinessISODate()));
     // The draft payment rows start empty on Edit — they represent NEW payment(s) to add on top
     // of whatever's already been collected. The sale's actual payment history is loaded
     // separately below (existingPayments) and shown as its own editable list.
@@ -1250,8 +1236,8 @@ const Sells = () => {
     setStockShortagePrompt(null);
   };
 
-  const handleDelete = (id: number) => {
-    setCancelSaleId(id);
+  const handleDelete = (sale: SaleData) => {
+    setSaleToCancel(sale);
   };
 
   const handleExport = async (format: "pdf" | "excel") => {
@@ -1394,8 +1380,16 @@ const Sells = () => {
 
       {/* Filter Section */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <Formik initialValues={{ search: "", startDate: today, endDate: today, status: initialStatus }} onSubmit={() => { }}>
-          {({ resetForm }) => (
+        <Formik
+          initialValues={{
+            search: "",
+            startDate: initialSerialReview ? "" : today,
+            endDate: initialSerialReview ? "" : today,
+            status: initialStatus,
+          }}
+          onSubmit={() => { }}
+        >
+          {({ resetForm, setFieldValue }) => (
             <Form className="flex flex-col gap-3 sm:flex-row sm:items-center">
               <FilterSync setAppliedFilters={setAppliedFilters} />
 
@@ -1420,6 +1414,29 @@ const Sells = () => {
                   </option>
                 ))}
               </Field>
+
+              {/* Sales with an unconfirmed auto-picked serial or a shipped unit without one. Turning
+                  it on clears the date range, since these can be from any day. */}
+              <button
+                type="button"
+                aria-pressed={!!appliedFilters.needsSerialReview}
+                onClick={() => {
+                  const on = !appliedFilters.needsSerialReview;
+                  setAppliedFilters((prev) => ({ ...prev, needsSerialReview: on || undefined, page: 1 }));
+                  if (on) {
+                    setFieldValue("startDate", "");
+                    setFieldValue("endDate", "");
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-2.5 text-xs font-semibold transition ${
+                  appliedFilters.needsSerialReview
+                    ? "border-amber-300 bg-amber-50 text-amber-800"
+                    : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-white"
+                }`}
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                Needs serial review
+              </button>
 
               {canViewAllSales && (
                 <select
@@ -1590,7 +1607,16 @@ const Sells = () => {
                       {index + 1}
                     </td>
                     <td className="px-4 py-3.5 font-mono font-semibold text-blue-600">
-                      {sell.invoiceNumber || `SELL-#${sell.id}`}
+                      <div className="flex flex-col">
+                        {sell.invoiceNumber || `SELL-#${sell.id}`}
+                        {sell.status === "CANCELLED" && <CancelledSaleBadge sale={sell} />}
+                        {sell.needsSerialReview && sell.status !== "CANCELLED" && (
+                          <span className="mt-0.5 inline-flex w-fit items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1 py-0 font-sans text-[10px] font-semibold text-amber-800">
+                            <AlertTriangle className="h-2.5 w-2.5" />
+                            Serial review
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-3.5">
                       <div className="font-semibold text-slate-900">
@@ -1693,9 +1719,9 @@ const Sells = () => {
                               )}
                             </button>
                           )}
-                          {pagePermission.canDelete && (
+                          {pagePermission.canDelete && sell.status !== "CANCELLED" && (
                             <button
-                              onClick={() => sell.id && handleDelete(sell.id)}
+                              onClick={() => sell.id && handleDelete(sell)}
                               className="rounded p-1 text-rose-500 hover:bg-rose-50 transition"
                               title="Cancel Sale"
                             >
@@ -2641,6 +2667,10 @@ const Sells = () => {
             </div>
 
             <div className="mt-4 space-y-4 text-xs text-slate-700">
+              <SaleCancellationDetails sale={detail} />
+              {detail.id && detail.status !== "CANCELLED" && (
+                <SaleSerialReview saleId={detail.id} heading="Serial numbers" hideWhenEmpty />
+              )}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 p-3 rounded-xl">
                 <div>
                   <span className="text-slate-400 block text-[10px] uppercase font-bold">
@@ -2917,14 +2947,8 @@ const Sells = () => {
         </div>
       )}
 
-      {cancelSaleId !== null && (
-        <CancelSaleModal
-          onClose={() => setCancelSaleId(null)}
-          isSubmitting={deleteSaleMutation.isPending}
-          onConfirm={({ defective, reason }) =>
-            deleteSaleMutation.mutate({ id: cancelSaleId, defective, reason })
-          }
-        />
+      {saleToCancel?.id && (
+        <CancelSaleModal sale={saleToCancel} onClose={() => setSaleToCancel(null)} />
       )}
 
       {stockShortagePrompt && (

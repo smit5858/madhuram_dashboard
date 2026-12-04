@@ -218,6 +218,11 @@ const Courier = sequelize.define(
   {
     tableName: "couriers",
     timestamps: true,
+    // Soft delete (deletedAt) — used when a sale is cancelled (order.service.js#cancelOrder) so
+    // its courier rows drop out of every list/count/export while staying in the DB for audit.
+    // The two explicit user-initiated deletes in courier.controller.js pass force:true to keep
+    // their original hard-delete behaviour.
+    paranoid: true,
   }
 );
 

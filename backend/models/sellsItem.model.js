@@ -91,6 +91,14 @@ const SaleItem = sequelize.define(
       allowNull: true,
       defaultValue: null,
     },
+    // SERIALIZED lines only: shipped units with no serial unit on record, because none was
+    // AVAILABLE when the line went out. Kept in sync by inventory.service.js#refreshSerialReview.
+    // These units still count against stock until someone fills them from the serial picker.
+    serialShortfall: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      defaultValue: 0,
+    },
   },
   {
     tableName: "sells_items",
