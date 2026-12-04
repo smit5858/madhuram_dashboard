@@ -4,38 +4,10 @@ import { useLocation } from "react-router-dom";
 import type { RootState } from "@/store/store";
 import { addNotification, markAsRead, setNotifications } from "@/store/slices/notificationSlice";
 import notificationService, { type NotificationData } from "@/services/notification.service";
-import { initSocket } from "@/services/socket.service";
+import { useSocket } from "@/socket/SocketProvider";
+import { NOTIFICATION_EVENTS, type NotificationEventPayload } from "@/socket/events";
 import { playNotificationSound } from "@/shared/utils/notificationSound";
-import {
-  getNotificationRooms,
-  getSidebarRouteForLocation,
-  resolveNotificationRoute,
-} from "@/shared/utils/notificationRoutes";
-
-// Every socket event notify() / the customer controller emits (see backend `event:` fields).
-const LIVE_NOTIFICATION_EVENTS = [
-  "new_sale",
-  "new_customer",
-  "payment_received",
-  "order_fulfilled",
-  "order_delivered",
-  "backorder_allocated",
-  "incoming_courier_done",
-  "expense_pending_approval",
-  "expense_approved",
-  "expense_rejected",
-  "pending_bill_created",
-  "pending_bill_approved",
-  "pending_bill_payment_submitted",
-  "pending_bill_payment_verified",
-  "pending_bill_payment_rejected",
-  "pending_bill_partially_paid",
-  "lead_created",
-  "lead_approved",
-  "lead_rejected",
-  "task_assigned",
-  "task_status_changed",
-] as const;
+import { getSidebarRouteForLocation, resolveNotificationRoute } from "@/shared/utils/notificationRoutes";
 
 /**
  * Loads the user's notifications, listens for live ones over the socket, and marks a route's
@@ -49,7 +21,7 @@ const useNotifications = (hasRouteAccess: (path: string) => boolean) => {
   const dispatch = useDispatch();
   const location = useLocation();
   const items = useSelector((state: RootState) => state.notifications.items);
-  const { userId, role, permissions } = useSelector((state: RootState) => state.auth);
+  const { socket } = useSocket();
   // Tracks notification ids we've already played a sound for, so a socket reconnect or a
   // duplicate emit for the same notification never plays the sound twice.
   const playedSoundIdsRef = useRef<Set<number>>(new Set());
@@ -67,22 +39,12 @@ const useNotifications = (hasRouteAccess: (path: string) => boolean) => {
       });
   }, [dispatch]);
 
-  // notify() emits a broadcast to a room named after its recipientModule ("couriers", "account",
-  // "admin", ...), so join every module room this user is allowed to see, not just "all".
-  const roomsKey = useMemo(
-    () =>
-      getNotificationRooms(
-        role,
-        (permissions ?? []).filter((p) => p.canRead).map((p) => p.routePath)
-      ).join(","),
-    [role, permissions]
-  );
-
+  // The server joins this user to every notification room they may see (see backend socket.js),
+  // so the app-wide socket only needs to listen.
   useEffect(() => {
-    const socket = initSocket("all", userId);
-    roomsKey.split(",").filter(Boolean).forEach((room) => initSocket(room, userId));
+    if (!socket) return;
 
-    const handleNotification = (payload: { notification: NotificationData }) => {
+    const handleNotification = (payload: NotificationEventPayload) => {
       if (!payload?.notification) return;
       dispatch(addNotification(payload.notification));
 
@@ -93,11 +55,11 @@ const useNotifications = (hasRouteAccess: (path: string) => boolean) => {
       }
     };
 
-    LIVE_NOTIFICATION_EVENTS.forEach((event) => socket.on(event, handleNotification));
+    NOTIFICATION_EVENTS.forEach((event) => socket.on(event, handleNotification));
     return () => {
-      LIVE_NOTIFICATION_EVENTS.forEach((event) => socket.off(event, handleNotification));
+      NOTIFICATION_EVENTS.forEach((event) => socket.off(event, handleNotification));
     };
-  }, [dispatch, userId, roomsKey]);
+  }, [dispatch, socket]);
 
   // Unread notifications grouped by the sidebar route they're counted on.
   const unreadByRoute = useMemo(() => {

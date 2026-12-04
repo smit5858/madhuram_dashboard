@@ -2,6 +2,7 @@ import { Toaster } from "react-hot-toast"
 import AppRouting from "./routes/appRouting";
 import { ThemeProvider } from "./shared/context/ThemeContext";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { SocketProvider } from "./socket/SocketProvider";
 
 const App = () => {
   const queryClient = new QueryClient({
@@ -30,7 +31,9 @@ const App = () => {
             }
           }}
         />
-        <AppRouting />
+        <SocketProvider>
+          <AppRouting />
+        </SocketProvider>
       </ThemeProvider>
     </QueryClientProvider>
   </>

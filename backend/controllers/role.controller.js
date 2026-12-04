@@ -1,4 +1,5 @@
 const { Role, User } = require("../models");
+const { forceLogout } = require("../socket");
 
 // GET /roles — list every role with how many users currently hold it (used by the Role
 // Management table; unlike GET /users/roles this isn't a lightweight dropdown lookup).
@@ -56,9 +57,23 @@ exports.updateRole = async (req, res) => {
       }
       role.name = name.trim();
     }
+    const deactivated = isActive !== undefined && role.isActive && !isActive;
     if (isActive !== undefined) role.isActive = !!isActive;
 
     await role.save();
+
+    // Deactivating a role blocks its users (login/refresh already refuse an inactive role): end
+    // their open sessions now instead of letting existing tokens run until they expire.
+    if (deactivated) {
+      const members = await User.findAll({ where: { roleId: role.id }, attributes: ["id"] });
+      if (members.length > 0) {
+        await User.update(
+          { tokenInvalidatedAt: new Date(), refreshToken: null },
+          { where: { id: members.map((m) => m.id) } }
+        );
+        members.forEach((m) => forceLogout(m.id, "role_deactivated"));
+      }
+    }
 
     return res.status(200).json({ success: true, message: "Role updated successfully", data: role });
   } catch (err) {
@@ -120,8 +135,16 @@ exports.assignRoleToUser = async (req, res) => {
       return res.status(400).json({ success: false, message: "Selected role is inactive and cannot be assigned" });
     }
 
+    const roleChanged = Number(user.roleId) !== Number(roleId);
     user.roleId = roleId;
+    // The JWT carries the role name (Admin bypass included) — a role change ends every open
+    // session so the old token cannot keep the old access.
+    if (roleChanged) {
+      user.tokenInvalidatedAt = new Date();
+      user.refreshToken = null;
+    }
     await user.save();
+    if (roleChanged) forceLogout(user.id, "role_changed");
 
     return res.status(200).json({
       success: true,

@@ -448,7 +448,19 @@ exports.updateSale = async (req, res) => {
     if (city !== undefined) sale.city = city;
     if (fromAddress !== undefined) sale.fromAddress = fromAddress;
     if (pincode !== undefined) sale.pincode = pincode;
-    if (status !== undefined) sale.status = status;
+    if (status !== undefined && status !== sale.status) {
+      // Cancelling must go through DELETE /sells/:id (orderService.cancelOrder), which releases
+      // reserved stock and restocks shipped units. Setting the status here would skip that and
+      // leave stock wrong; un-cancelling would bring the sale back without taking stock again.
+      if (status === "CANCELLED" || sale.status === "CANCELLED") {
+        await t.rollback();
+        return res.status(400).json({
+          success: false,
+          message: status === "CANCELLED" ? "Use Cancel Sale to cancel this sale" : "A cancelled sale cannot be reopened",
+        });
+      }
+      sale.status = status;
+    }
     if (notes !== undefined) sale.notes = notes;
     if (saleDate !== undefined) sale.saleDate = saleDate;
     if (to !== undefined) sale.to = to || "Madhuram Motor";

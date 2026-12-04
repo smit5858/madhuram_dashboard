@@ -1,4 +1,5 @@
 const { User, Role } = require("../models");
+const { forceLogout } = require("../socket");
 const { Op } = require("sequelize");
 const { hashPassword } = require("../helper/common");
 
@@ -198,6 +199,8 @@ exports.updateUser = async (req, res) => {
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
+    const wasActive = user.isActive;
+    const previousRoleId = user.roleId;
 
     if (email !== undefined) {
       const trimmedEmail = String(email).trim().toLowerCase();
@@ -257,7 +260,19 @@ exports.updateUser = async (req, res) => {
       user.refreshToken = null;
     }
 
+    // Deactivating a user or changing their role ends every open session: the JWT carries the
+    // role (Admin bypass included), so an old token must not keep the old access.
+    const deactivated = wasActive && !user.isActive;
+    const roleChanged = roleId !== undefined && Number(previousRoleId) !== Number(user.roleId);
+    if (deactivated || roleChanged) {
+      user.tokenInvalidatedAt = new Date();
+      user.refreshToken = null;
+    }
+
     await user.save();
+    if (deactivated || roleChanged || password) {
+      forceLogout(user.id, deactivated ? "deactivated" : roleChanged ? "role_changed" : "password_changed");
+    }
 
     const refreshed = await User.findByPk(id, {
       attributes: SAFE_ATTRIBUTES,
@@ -304,6 +319,7 @@ exports.deleteUser = async (req, res) => {
     user.tokenInvalidatedAt = new Date();
     user.refreshToken = null;
     await user.save();
+    forceLogout(user.id, "deleted");
 
     return res.status(200).json({
       success: true,

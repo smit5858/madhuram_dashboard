@@ -880,6 +880,32 @@ const recordPayments = async ({ saleId, payments, userId }) => {
 const recordPayment = ({ saleId, amount, method, bankAccountId, transactionRef, userId, notes }) =>
   recordPayments({ saleId, payments: [{ amount, method, bankAccountId, transactionRef, notes }], userId });
 
+// Stock freed by a cancellation, return or quantity decrease goes to the oldest waiting orders
+// first, the same as Receive Stock — otherwise it shows as available while customers wait for it.
+// Runs after the caller's commit, one product per transaction: the sweep locks Product before
+// SaleItems, and running it inside a transaction that already holds SaleItem locks could deadlock
+// with a concurrent Receive Stock. If it fails, the stock stays free until the next receipt
+// sweeps it, so no counts are lost.
+const sweepBackordersAfterCommit = async (productIds) => {
+  const ids = [...new Set((productIds || []).map(Number).filter(Boolean))];
+  if (ids.length === 0) return;
+  // Never throws: the caller's change is already committed and must still be reported as done.
+  try {
+    const products = await Product.findAll({ where: { id: ids }, attributes: ["id", "productType", "isMasterProduct"] });
+    for (const product of products) {
+      const tracked = inventoryService.STOCK_TRACKED_TYPES.includes(product.productType) || product.productType === "SERIALIZED";
+      if (!tracked || inventoryService.isNonInventoryProduct(product)) continue;
+      try {
+        await inventoryService.allocateBackorders(product.id);
+      } catch (err) {
+        console.error(`Backorder sweep failed for product #${product.id}:`, err);
+      }
+    }
+  } catch (err) {
+    console.error("Backorder sweep failed:", err);
+  }
+};
+
 // Core return/write-off mechanics for a quantity of a line item that was already shipped.
 // Shared by the standalone `returnItem` action and `cancelOrder`'s handling of the
 // already-fulfilled portion of a cancelled sale. `defective` writes the units off instead of
@@ -1047,6 +1073,7 @@ const cancelOrder = async ({ saleId, userId, reason, defective }) => {
     await t.commit();
 
     if (removedIncomeDate) await recalculateDay(removedIncomeDate);
+    await sweepBackordersAfterCommit(items.map((i) => i.productId));
 
     return sale;
   } catch (err) {
@@ -1113,6 +1140,7 @@ const cancelOrderItem = async ({ saleId, saleItemId, userId, reason, defective }
     await inventoryService.recomputeSaleFulfillmentStatus(saleId, { transaction: t });
 
     await t.commit();
+    await sweepBackordersAfterCommit([item.productId]);
     return item;
   } catch (err) {
     if (!t.finished) await t.rollback();
@@ -1161,6 +1189,9 @@ const returnItem = async ({ saleItemId, quantity, userId, reason, refundAmount, 
     }
 
     await t.commit();
+    // Defective returns are written off; serialized returns sit in RETURNED until inspected —
+    // only a restocked stock-tracked return frees units here (the sweep skips the rest).
+    if (!defective) await sweepBackordersAfterCommit([item.productId]);
     return item;
   } catch (err) {
     if (!t.finished) await t.rollback();
@@ -1352,6 +1383,7 @@ const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, not
     }
 
     let newlyAllocated = 0;
+    let releasedStock = false;
     if (quantity !== undefined) {
       const newQuantity = parseInt(quantity);
       if (!newQuantity || newQuantity < 1) {
@@ -1386,6 +1418,7 @@ const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, not
             { transaction: t }
           );
           item.allocatedQuantity -= toRelease;
+          releasedStock = true;
         }
       }
       item.quantity = newQuantity;
@@ -1421,6 +1454,7 @@ const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, not
     await item.reload({ transaction: t });
 
     await t.commit();
+    if (releasedStock) await sweepBackordersAfterCommit([item.productId]);
     return item;
   } catch (err) {
     if (!t.finished) await t.rollback();
@@ -1543,6 +1577,12 @@ const setCourierEntryForSale = async ({ saleId, createCourierEntry, userId }, { 
         { where: { id: { [Op.in]: cancellable.map((c) => c.id) } }, transaction: t }
       );
       await recalculateCourierChargeForDates(entryDates, { transaction: t });
+      // Lines that were waiting on the shipment group now have no courier — fulfill what they
+      // already reserved instead of leaving it locked forever.
+      await inventoryService.fulfillCourierlessAllocations(
+        cancellable.map((c) => c.saleItemId),
+        { userId, transaction: t }
+      );
     }
   }
 };

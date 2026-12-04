@@ -1,6 +1,7 @@
 const { User, Role } = require("../models");
 const { checkPassword } = require("../helper/common");
 const { generateAccessToken, generateRefreshToken, verifyRefreshToken } = require("../helper/token");
+const { forceLogout } = require("../socket");
 
 exports.login = async (req, res) => {
   try {
@@ -151,6 +152,8 @@ exports.logout = async (req, res) => {
         { tokenInvalidatedAt: new Date(), refreshToken: null },
         { where: { id: req.user.id } }
       );
+      // Every session of this user was just invalidated — close their other open tabs/devices too.
+      forceLogout(req.user.id, "logged_out");
     }
     if (res.clearCookie) {
       res.clearCookie("refreshToken");

@@ -12,7 +12,6 @@ import platformService from "@/services/platform.service";
 import userService from "@/services/user.service";
 import { leadFilterSchema, LEAD_STATUSES, type LeadFilterValues } from "@/validation/lead.validation";
 import { useDebounce } from "@/hook/useDebounce";
-import { initSocket } from "@/services/socket.service";
 import { getTodayISODate, formatDisplayDate } from "@/shared/utils/date";
 import { formatPhoneDisplay } from "@/shared/utils/phone";
 import LeadStatusBadge from "./components/LeadStatusBadge";
@@ -146,19 +145,6 @@ const Leads = () => {
   const { permissions, role, userId } = useSelector((state: RootState) => state.auth);
   const isAdmin = role === "Admin";
 
-  useEffect(() => {
-    const socket = initSocket("leads", userId);
-    if (isAdmin) initSocket("admin", userId);
-    const refresh = () => {
-      queryClient.invalidateQueries({ queryKey: ["leads"] });
-      queryClient.invalidateQueries({ queryKey: ["lead-stats"] });
-    };
-    const events = ["lead_created", "lead_approved", "lead_rejected"];
-    events.forEach((event) => socket.on(event, refresh));
-    return () => {
-      events.forEach((event) => socket.off(event, refresh));
-    };
-  }, [queryClient, userId, isAdmin]);
 
   const pagePermission = useMemo(() => {
     const fallback = { canRead: false, canCreate: false, canUpdate: false, canDelete: false, viewAllRecords: false };

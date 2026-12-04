@@ -1,10 +1,14 @@
 const express = require("express");
 const router = express.Router();
 const authenticate = require("../middlewares/authenticate");
+const emitOnSuccess = require("../middlewares/emitOnSuccess");
 const authorize = require("../middlewares/authorize");
 const requireProductType = require("../middlewares/requireProductType");
 const rawImageBody = require("../middlewares/rawImageBody");
 const productController = require("../controllers/product.controller");
+
+// Realtime: emit these events after a write succeeds (see middlewares/emitOnSuccess.js).
+const realtime = emitOnSuccess("software", ["stock:changed", "dashboard:changed"]);
 
 // Software page: same product handlers as /products, but guarded by the "/software" permission
 // and limited to SOFTWARE products only.
@@ -14,12 +18,12 @@ router.get("/", authenticate, authorize("/software", "read"), productController.
 // Share card PDF + photos — same handlers as /products, so a /software permission is enough to share.
 router.get("/:id/share.pdf", authenticate, authorize("/software", "read"), softwareOnly, productController.getProductSharePdf);
 router.get("/:id/images/:imageId", authenticate, authorize("/software", "read"), softwareOnly, productController.getProductImage);
-router.post("/:id/images", authenticate, authorize("/software", "update"), softwareOnly, rawImageBody, productController.uploadProductImage);
-router.put("/:id/images/:imageId/cover", authenticate, authorize("/software", "update"), softwareOnly, productController.setProductCoverImage);
-router.delete("/:id/images/:imageId", authenticate, authorize("/software", "update"), softwareOnly, productController.deleteProductImage);
+router.post("/:id/images", authenticate, authorize("/software", "update"), softwareOnly, rawImageBody, realtime("image_added", ["stock:changed"]), productController.uploadProductImage);
+router.put("/:id/images/:imageId/cover", authenticate, authorize("/software", "update"), softwareOnly, realtime("image_updated", ["stock:changed"]), productController.setProductCoverImage);
+router.delete("/:id/images/:imageId", authenticate, authorize("/software", "update"), softwareOnly, realtime("image_deleted", ["stock:changed"]), productController.deleteProductImage);
 router.get("/:id", authenticate, authorize("/software", "read"), softwareOnly, productController.getProductById);
-router.post("/", authenticate, authorize("/software", "create"), softwareOnly, productController.createProduct);
-router.put("/:id", authenticate, authorize("/software", "update"), softwareOnly, productController.updateProduct);
-router.delete("/:id", authenticate, authorize("/software", "delete"), softwareOnly, productController.deleteProduct);
+router.post("/", authenticate, authorize("/software", "create"), softwareOnly, realtime("created"), productController.createProduct);
+router.put("/:id", authenticate, authorize("/software", "update"), softwareOnly, realtime("updated"), productController.updateProduct);
+router.delete("/:id", authenticate, authorize("/software", "delete"), softwareOnly, realtime("deleted"), productController.deleteProduct);
 
 module.exports = router;

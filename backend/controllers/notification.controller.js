@@ -114,3 +114,7 @@ exports.markAllRead = async (req, res) => {
     return res.status(500).json({ success: false, message: err.message });
   }
 };
+
+// Reused by socket.js so the live notification rooms a user joins match exactly what this
+// controller lets them fetch.
+exports.getAllowedBroadcastModules = getAllowedBroadcastModules;

@@ -9,7 +9,6 @@ import type { RootState } from "@/store/store";
 import expenseService, { type ExpenseEntryData, type ExpenseFilters } from "@/services/expense.service";
 import { expenseFilterSchema, type ExpenseFilterValues } from "@/validation/expense.validation";
 import { useDebounce } from "@/hook/useDebounce";
-import { initSocket } from "@/services/socket.service";
 import { formatDisplayDate, getTodayISODate } from "@/shared/utils/date";
 import { FEED_BATCH_SIZE } from "@/shared/constants/pagination";
 import { flattenUniqueById, getNextPageParam } from "@/shared/utils/pagination";
@@ -63,28 +62,11 @@ const FilterSync = ({
 
 const Expense = () => {
   const queryClient = useQueryClient();
-  const { permissions, role, userId } = useSelector((state: RootState) => state.auth);
+  const { permissions, role } = useSelector((state: RootState) => state.auth);
   const isAdmin = role === "Admin";
   // Lets the Accounts dashboard's "Total Expense" KPI land here pre-filtered (e.g. ?status=APPROVED).
   const [searchParams] = useSearchParams();
   const initialStatus = (searchParams.get("status") || "") as ExpenseFilters["status"];
-
-  // Approving/rejecting an expense happens from whoever's own click triggered it — its local
-  // mutation already invalidates the query. For everyone else with this page open (e.g. the
-  // submitter, in a different session), listen for the same live events so the table/status
-  // updates immediately instead of waiting for a manual refresh.
-  useEffect(() => {
-    const socket = initSocket("account", userId);
-    const refresh = () => {
-      queryClient.invalidateQueries({ queryKey: ["expense"] });
-      queryClient.invalidateQueries({ queryKey: ["expense-totals"] });
-    };
-    const events = ["expense_pending_approval", "expense_approved", "expense_rejected"];
-    events.forEach((event) => socket.on(event, refresh));
-    return () => {
-      events.forEach((event) => socket.off(event, refresh));
-    };
-  }, [queryClient, userId]);
 
   const pagePermission = useMemo(() => {
     const fallback = { canRead: false, canCreate: false, canUpdate: false, canDelete: false, viewAllRecords: false };

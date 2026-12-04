@@ -10,6 +10,7 @@ import courierService from "@/services/courier.service";
 import incomeService from "@/services/income.service";
 import expenseService from "@/services/expense.service";
 import UpdateBalanceModal from "@/pages/account/components/UpdateBalanceModal";
+import { useSocket } from "@/socket/SocketProvider";
 
 const Header = () => {
     const location = useLocation();
@@ -25,6 +26,8 @@ const Header = () => {
     const canReadExpense = !!auth.permissions?.find((p) => p.routePath.toLowerCase() === "/account/expense")?.canRead;
     const canManageBalance = auth.role === "Admin" || auth.role === "Account";
     const [showBalanceModal, setShowBalanceModal] = useState(false);
+    const { status: socketStatus } = useSocket();
+    const isLive = socketStatus === "connected";
 
     // Resetting the Courier Charge is restricted to Admin, or the Courier-role user "Vraj"
     // specifically — not every Courier-role user. Backend enforces the same check inline (see
@@ -170,6 +173,16 @@ const Header = () => {
                             </span>
                         </div>
                     )}
+                    {/* Realtime connection: green = live updates, grey = reconnecting/offline. */}
+                    <span
+                        title={isLive ? "Live — changes appear instantly" : "Reconnecting — data may be out of date"}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                            isLive ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-500"
+                        }`}
+                    >
+                        <span className={`h-2 w-2 rounded-full ${isLive ? "bg-emerald-500 animate-pulse" : "bg-slate-400"}`} />
+                        {isLive ? "Live" : "Reconnecting"}
+                    </span>
                     {isIncomeRoute && canManageBalance && (
                         <button
                             type="button"

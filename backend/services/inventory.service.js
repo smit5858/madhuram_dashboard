@@ -865,7 +865,13 @@ const receiveStock = async (
 // backordered rather than waiting on group readiness. Returns the shipmentGroupId if that group
 // just became ready, else null.
 const recheckCourierForAllocatedItem = async (item, { userId, transaction: t }) => {
-  const courier = await Courier.findOne({ where: { saleItemId: item.id }, transaction: t, lock: true });
+  // A CANCELLED courier no longer coordinates anything — treat its line as courier-less, otherwise
+  // its allocation waits on a dead shipment group and stays reserved forever.
+  const courier = await Courier.findOne({
+    where: { saleItemId: item.id, status: { [Op.ne]: "CANCELLED" } },
+    transaction: t,
+    lock: true,
+  });
   if (!courier) {
     if (item.backorderedQuantity === 0 && item.allocatedQuantity > 0) {
       await fulfillStock(
@@ -878,6 +884,35 @@ const recheckCourierForAllocatedItem = async (item, { userId, transaction: t }) 
   if (!courier.shipmentGroupId) return null;
   const result = await tryFulfillReadyGroup(courier.shipmentGroupId, { userId, transaction: t });
   return result.becameReady ? courier.shipmentGroupId : null;
+};
+
+// Lines whose courier was cancelled or deleted keep their reserved units, but nothing will ever
+// fulfill them: fulfillment waits on a shipment group that no longer includes them, so the
+// reserved stock stays locked and the dashboard shows it as unavailable. A line with no active
+// courier is fulfilled directly, the same as a sale created without a courier entry
+// (see order.service.js#createOrder). Call after cancelling or deleting courier rows.
+const fulfillCourierlessAllocations = async (saleItemIds, { userId, transaction } = {}) => {
+  const ids = [...new Set((saleItemIds || []).filter(Boolean))];
+  if (ids.length === 0) return;
+  return withTransaction(transaction, async (t) => {
+    const items = await SaleItem.findAll({
+      where: { id: ids, allocatedQuantity: { [Op.gt]: 0 }, fulfillmentStatus: { [Op.ne]: "CANCELLED" } },
+      order: [["productId", "ASC"], ["id", "ASC"]],
+      transaction: t,
+      lock: true,
+    });
+    for (const item of items) {
+      const activeCourier = await Courier.count({
+        where: { saleItemId: item.id, status: { [Op.ne]: "CANCELLED" } },
+        transaction: t,
+      });
+      if (activeCourier > 0) continue;
+      await fulfillStock(
+        { productId: item.productId, saleItemId: item.id, quantity: item.allocatedQuantity, userId },
+        { transaction: t }
+      );
+    }
+  });
 };
 
 // FIFO sweep: allocates currently-available stock to the oldest pending backordered
@@ -998,7 +1033,8 @@ const adjustStock = async ({ productId, delta, userId, notes, reason }, { transa
     if (delta === undefined || delta === null || isNaN(delta)) {
       throw new Error("delta must be an integer");
     }
-    const product = await Product.findByPk(productId, { transaction: t });
+    // Locked before Stock, in the same order as receiveStock/allocateBackorders (deadlock-safe).
+    const product = await Product.findByPk(productId, { transaction: t, lock: true });
     assertNonSerial(product);
 
     const [stock] = await Stock.findOrCreate({
@@ -1032,6 +1068,10 @@ const adjustStock = async ({ productId, delta, userId, notes, reason }, { transa
       },
       { transaction: t }
     );
+
+    // Added units go to waiting orders first (oldest first), exactly as Receive Stock does —
+    // otherwise they show as free stock while customers are still waiting for them.
+    if (delta > 0) await allocateBackorders(productId, { transaction: t });
 
     const available = stock.quantity - stock.reserved;
     return { productId, newQuantity: newQty, available, lowStock: available <= LOW_STOCK_THRESHOLD };
@@ -1371,6 +1411,7 @@ module.exports = {
   tryFulfillReadyGroup,
   receiveStock,
   allocateBackorders,
+  fulfillCourierlessAllocations,
   adjustStock,
   updateSerialStatus,
   getAssignableSaleLines,

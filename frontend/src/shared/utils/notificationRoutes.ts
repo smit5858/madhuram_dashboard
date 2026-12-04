@@ -73,21 +73,3 @@ export const getSidebarRouteForLocation = (pathname: string, search: string): st
   return path;
 };
 
-/**
- * Broadcast socket rooms this user should join, mirroring the backend's
- * notification.controller.js#getAllowedBroadcastModules (which decides what the user may fetch).
- */
-export const getNotificationRooms = (
-  role: string | null | undefined,
-  readableRoutePaths: string[]
-): string[] => {
-  if (role === "Admin") return ["admin", "account", "tasks"];
-  const rooms = new Set<string>();
-  for (const path of readableRoutePaths) {
-    const p = path.toLowerCase();
-    if (p.startsWith("/couriers")) rooms.add("couriers");
-    if (p.startsWith("/account")) rooms.add("account");
-    if (p === "/leads") rooms.add("leads");
-  }
-  return Array.from(rooms);
-};

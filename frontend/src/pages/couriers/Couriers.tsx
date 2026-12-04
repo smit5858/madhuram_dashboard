@@ -8,7 +8,8 @@ import { Download, ChevronDown, ExternalLink, Eye, PackageCheck, RotateCcw, Sear
 import { type RootState } from "../../store/store";
 import courierService, { type AssignmentStatus, type CourierData, type CourierFilters } from "../../services/courier.service";
 import courierCompanyService, { buildTrackingLink } from "../../services/courierCompany.service";
-import { initSocket } from "../../services/socket.service";
+import { useSocket } from "@/socket/SocketProvider";
+import type { NotificationEventPayload } from "@/socket/events";
 import { STATUS_LABEL, STATUS_BADGE_CLASS, type CourierStatus } from "../../shared/constants/courierStatus";
 import { DELIVERY_MODE_LABEL, DELIVERY_MODE_BADGE_CLASS, DELIVERY_MODE_OPTIONS } from "../../shared/constants/deliveryMode";
 import { STOCK_STATUS_LABEL, STOCK_STATUS_BADGE_CLASS } from "../../shared/constants/productStockStatus";
@@ -690,17 +691,12 @@ const Couriers = () => {
     // socket — see backend inventory.controller.js#notifyBackorderAllocations). Any courier
     // row linked to that sale gets pinned/highlighted until the user notices it.
     const [highlightedSaleIds, setHighlightedSaleIds] = useState<Set<number>>(new Set());
+    const { socket } = useSocket();
 
     useEffect(() => {
-        if (!pagePermission.canRead || direction !== "OUT") return;
+        if (!socket || !pagePermission.canRead || direction !== "OUT") return;
 
-        const socket = initSocket("couriers");
-        const handleBackorderAllocated = (payload: {
-            saleId?: number;
-            invoiceNumber?: string;
-            productName?: string;
-            allocatedQty?: number;
-        }) => {
+        const handleBackorderAllocated = (payload: NotificationEventPayload) => {
             if (!payload?.saleId) return;
             const { saleId } = payload;
 
@@ -728,7 +724,7 @@ const Couriers = () => {
         return () => {
             socket.off("backorder_allocated", handleBackorderAllocated);
         };
-    }, [pagePermission.canRead, direction, queryClient]);
+    }, [socket, pagePermission.canRead, direction, queryClient]);
 
     // Action-column modal state — which courier is being created/edited/viewed/
     // status-changed/deleted. Edit/Create/View/Status/Delete each have their own

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { useNavigate, useParams } from "react-router-dom";
@@ -6,7 +6,6 @@ import toast from "react-hot-toast";
 import { ArrowLeft, Ban, CreditCard, Edit2, Eye, Plus, Trash2 } from "lucide-react";
 import type { RootState } from "@/store/store";
 import pendingBillService, { type PendingBillData, type PendingBillAccountTransaction } from "@/services/pendingBill.service";
-import { initSocket } from "@/services/socket.service";
 import { formatDisplayDate } from "@/shared/utils/date";
 import PendingBillStatusBadge from "./components/PendingBillStatusBadge";
 import PendingBillViewModal from "./components/PendingBillViewModal";
@@ -43,7 +42,7 @@ const PendingBillAccount = () => {
   const { accountKey = "" } = useParams<{ accountKey: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { permissions, role, userId } = useSelector((state: RootState) => state.auth);
+  const { permissions, role } = useSelector((state: RootState) => state.auth);
   const isAdmin = role === "Admin";
 
   const pagePermission = useMemo(() => {
@@ -56,18 +55,6 @@ const PendingBillAccount = () => {
     );
   }, [permissions]);
 
-  useEffect(() => {
-    const socket = initSocket("account", userId);
-    if (isAdmin) initSocket("admin", userId);
-    const refresh = () => {
-      queryClient.invalidateQueries({ queryKey: ["pending-bill"] });
-    };
-    const events = ["pending_bill_created", "pending_bill_approved", "pending_bill_payment_submitted", "pending_bill_payment_verified", "pending_bill_payment_rejected"];
-    events.forEach((event) => socket.on(event, refresh));
-    return () => {
-      events.forEach((event) => socket.off(event, refresh));
-    };
-  }, [queryClient, userId, isAdmin]);
 
   const [showPayModal, setShowPayModal] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);

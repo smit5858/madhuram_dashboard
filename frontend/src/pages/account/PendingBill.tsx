@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { Field, Form, Formik, useFormikContext, type FormikProps } from "formik";
@@ -11,7 +11,6 @@ import pendingBillService, {
 } from "@/services/pendingBill.service";
 import { pendingBillFilterSchema, type PendingBillFilterValues } from "@/validation/pendingBill.validation";
 import { useDebounce } from "@/hook/useDebounce";
-import { initSocket } from "@/services/socket.service";
 import { formatDisplayDate } from "@/shared/utils/date";
 import { pendingBillAccountPath } from "@/routes/routing";
 import PendingBillFormModal from "./components/PendingBillFormModal";
@@ -60,30 +59,8 @@ const FilterSync = ({
 // Settled / History tab but stay reachable — same layout as Account → Debited. Click an account
 // for its Account Details page (bills, payments and the running balance).
 const PendingBill = () => {
-  const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const { permissions, role, userId } = useSelector((state: RootState) => state.auth);
-  const isAdmin = role === "Admin";
-
-  useEffect(() => {
-    const socket = initSocket("account", userId);
-    if (isAdmin) initSocket("admin", userId);
-    const refresh = () => {
-      queryClient.invalidateQueries({ queryKey: ["pending-bill"] });
-    };
-    const events = [
-      "pending_bill_created",
-      "pending_bill_approved",
-      "pending_bill_payment_submitted",
-      "pending_bill_payment_verified",
-      "pending_bill_payment_rejected",
-      "pending_bill_partially_paid",
-    ];
-    events.forEach((event) => socket.on(event, refresh));
-    return () => {
-      events.forEach((event) => socket.off(event, refresh));
-    };
-  }, [queryClient, userId, isAdmin]);
+  const { permissions } = useSelector((state: RootState) => state.auth);
 
   const pagePermission = useMemo(() => {
     const fallback = { canRead: false, canCreate: false, canUpdate: false, canDelete: false };

@@ -967,6 +967,12 @@ exports.deleteCourierBySale = async (req, res) => {
     const entryDates = groupRows.map((c) => c.entryDate);
     await Courier.destroy({ where: { saleId }, transaction: t });
     await recalculateCourierChargeForDates(entryDates, { transaction: t });
+    // Reserved units on these lines would otherwise stay locked forever — see
+    // inventoryService.fulfillCourierlessAllocations.
+    await inventoryService.fulfillCourierlessAllocations(
+      groupRows.map((c) => c.saleItemId),
+      { userId: user.id, transaction: t }
+    );
 
     await t.commit();
 
@@ -1289,8 +1295,17 @@ exports.deleteCourier = async (req, res) => {
     // Remove the linked Income entry (if any) before the courier itself is gone — see
     // incomeSync.service.js#removeIncomeForCourier.
     const removedIncomeDate = await removeIncomeForCourier(courier.id, { transaction: t });
+    const { saleItemId, shipmentGroupId } = courier;
     await courier.destroy({ transaction: t });
     await recalculateCourierChargeForDates([entryDate], { transaction: t });
+    if (saleItemId) {
+      // The deleted line no longer waits on its shipment group, and the group may have been
+      // waiting only on it — fulfill both instead of leaving their reserved stock locked.
+      await inventoryService.fulfillCourierlessAllocations([saleItemId], { userId: user.id, transaction: t });
+      if (shipmentGroupId) {
+        await inventoryService.tryFulfillReadyGroup(shipmentGroupId, { userId: user.id, transaction: t });
+      }
+    }
 
     await t.commit();
 

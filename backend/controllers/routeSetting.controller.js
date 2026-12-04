@@ -1,5 +1,6 @@
 const sequelize = require("../config/db");
 const { User, Role, Route, UserPermission } = require("../models");
+const { refreshUserRooms } = require("../socket");
 
 // GET /route-settings/:userId/permissions
 // Returns every route with this user's own permission (Settings → Route Setting). Access is
@@ -118,6 +119,9 @@ exports.updateUserPermissions = async (req, res) => {
       }
       return saved;
     });
+
+    // Their open sockets join/leave module rooms to match the new read permissions.
+    await refreshUserRooms(user.id);
 
     return res.status(200).json({
       success: true,

@@ -1,12 +1,13 @@
 const { Notification } = require("../models");
 const { getIO } = require("../socket");
+const { userRoom } = require("../helper/realtimeEvents");
 
 // Fire-and-forget notification + socket emit. Wrapped so a failure here never
 // affects an already-committed operation.
 //
 // Each event may target either:
 //   - a module (evt.recipientModule: "couriers" | "account" | "admin" | "all") — broadcast
-//   - a specific user (evt.recipientUserId set) — personal, room "user-{id}"
+//   - a specific user (evt.recipientUserId set) — personal, room "user:{id}"
 const notify = async (events) => {
   let created = [];
   try {
@@ -31,7 +32,7 @@ const notify = async (events) => {
   try {
     const io = getIO();
     for (const { evt, notif } of created) {
-      const room = evt.recipientUserId ? `user-${evt.recipientUserId}` : evt.recipientModule;
+      const room = evt.recipientUserId ? userRoom(evt.recipientUserId) : evt.recipientModule;
       io.to(room).emit(evt.event, { notification: notif, ...evt.payload });
     }
   } catch (socketErr) {
