@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { AlertTriangle, Edit2, Plus, RotateCcw, Search as SearchIcon, Users, Wallet } from "lucide-react";
@@ -10,10 +10,16 @@ import BalanceBadge from "@/shared/components/BalanceBadge";
 import ShareStatementMenu from "@/pages/customers/components/ShareStatementMenu";
 import DebitedFormModal from "./components/DebitedFormModal";
 import { useDebounce } from "@/hook/useDebounce";
-import { formatDisplayDate } from "@/shared/utils/date";
+import { formatDisplayDate, getTodayISODate } from "@/shared/utils/date";
 import { formatPhoneDisplay } from "@/shared/utils/phone";
+import { FEED_BATCH_SIZE } from "@/shared/constants/pagination";
+import { flattenUniqueById, getNextPageParam } from "@/shared/utils/pagination";
+import InfiniteScrollFooter from "@/shared/components/InfiniteScrollFooter";
 
-const PAGE_SIZE = 10;
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
 
 interface DebitedFilterValues {
   search: string;
@@ -62,24 +68,42 @@ const Debited = () => {
   }, [permissions]);
 
   const [statusTab, setStatusTab] = useState<"PENDING" | "SETTLED">(initialStatusTab);
-  const [appliedFilters, setAppliedFilters] = useState<DebtorFilters>({});
+  // Defaults to customers with ledger activity today: the date pickers start on today, and Reset
+  // goes back to today.
+  const [today] = useState(getTodayISODate);
+  const [appliedFilters, setAppliedFilters] = useState<DebtorFilters>({ startDate: today, endDate: today });
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingDebtor, setEditingDebtor] = useState<DebtorRow | null>(null);
-  const queryFilters = useMemo<DebtorFilters>(
-    () => ({ ...appliedFilters, status: statusTab, page: appliedFilters.page ?? 1, limit: PAGE_SIZE }),
-    [appliedFilters, statusTab]
-  );
+  const queryFilters = useMemo<DebtorFilters>(() => ({ ...appliedFilters, status: statusTab }), [appliedFilters, statusTab]);
 
-  const { data, isLoading, isError, error } = useQuery({
-    queryKey: ["debtors", queryFilters],
-    queryFn: ({ signal }) => customerLedgerService.getDebtors(queryFilters, { signal }),
+  // Infinite feed: the first batch loads up front and the next one loads when the list is
+  // scrolled to the bottom (see InfiniteScrollFooter).
+  const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
+  const {
+    data,
+    isLoading,
+    isFetching,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    hasNextPage,
+    fetchNextPage,
+    isError,
+    error,
+  } = useInfiniteQuery({
+    queryKey: ["debtors", "infinite", queryFilters],
+    queryFn: ({ pageParam, signal }) =>
+      customerLedgerService.getDebtors({ ...queryFilters, page: pageParam, limit: FEED_BATCH_SIZE }, { signal }),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => getNextPageParam(lastPage, FEED_BATCH_SIZE),
     enabled: pagePermission.canRead,
   });
 
-  const debtors = data?.data?.data || [];
-  const meta = data?.data?.meta || { page: 1, limit: PAGE_SIZE, total: 0, totalPages: 1 };
+  const debtors = useMemo(() => flattenUniqueById(data?.pages), [data]);
+  const debtorTotal = data?.pages.at(-1)?.data?.meta?.total ?? 0;
+  // If a later batch fails, the loaded rows stay and the footer offers a retry.
+  const initialLoadError = isError && !data;
 
-  const hasActiveFilters = Boolean(appliedFilters.search || appliedFilters.startDate || appliedFilters.endDate);
+  const hasActiveFilters = Boolean(appliedFilters.search || appliedFilters.startDate !== today || appliedFilters.endDate !== today);
 
   if (!pagePermission.canRead) {
     return (
@@ -132,7 +156,7 @@ const Debited = () => {
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <Formik<DebitedFilterValues> initialValues={{ search: "", startDate: "", endDate: "" }} onSubmit={() => {}}>
+        <Formik<DebitedFilterValues> initialValues={{ search: "", startDate: today, endDate: today }} onSubmit={() => {}}>
           {({ resetForm }) => (
             <Form className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
               <FilterSync setAppliedFilters={setAppliedFilters} />
@@ -162,7 +186,7 @@ const Debited = () => {
                 type="button"
                 onClick={() => {
                   resetForm();
-                  setAppliedFilters({});
+                  setAppliedFilters({ startDate: today, endDate: today });
                 }}
                 title="Reset filters"
                 className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-xs font-semibold ${
@@ -181,10 +205,10 @@ const Debited = () => {
           <div className="flex h-48 items-center justify-center">
             <div className="h-8 w-8 animate-spin rounded-full border-4 border-blue-500 border-t-transparent"></div>
           </div>
-        ) : isError ? (
+        ) : initialLoadError ? (
           <div className="flex h-48 flex-col items-center justify-center text-red-500 gap-1 text-center px-4">
             <AlertTriangle className="h-8 w-8" />
-            <p className="text-sm font-semibold">{(error as any)?.response?.data?.message || (error as any)?.message || "Failed to load debited customers"}</p>
+            <p className="text-sm font-semibold">{(error as ApiErrorLike)?.response?.data?.message || (error as ApiErrorLike)?.message || "Failed to load debited customers"}</p>
           </div>
         ) : debtors.length === 0 ? (
           <div className="flex h-48 flex-col items-center justify-center text-slate-400 gap-2">
@@ -194,9 +218,9 @@ const Debited = () => {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div ref={setScrollRoot} className="max-h-[70vh] overflow-auto">
             <table className="min-w-full divide-y divide-gray-200 text-left text-sm">
-              <thead className="bg-gray-50 text-xs font-semibold uppercase tracking-wider text-gray-600">
+              <thead className="sticky top-0 z-10 bg-gray-50 text-xs font-semibold uppercase tracking-wider text-gray-600">
                 <tr>
                   <th className="px-4 py-3 whitespace-nowrap">Sr No</th>
                   <th className="px-4 py-3 whitespace-nowrap">Customer Name</th>
@@ -213,7 +237,7 @@ const Debited = () => {
               <tbody className="divide-y divide-gray-100">
                 {debtors.map((debtor, idx) => (
                   <tr key={debtor.id} className="hover:bg-gray-50">
-                    <td className="px-4 py-3 whitespace-nowrap text-gray-500">{(meta.page - 1) * meta.limit + idx + 1}</td>
+                    <td className="px-4 py-3 whitespace-nowrap text-gray-500">{idx + 1}</td>
                     <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">{debtor.name}</td>
                     <td className="px-4 py-3 font-mono text-gray-700 whitespace-nowrap">{formatPhoneDisplay(debtor.phone)}</td>
                     <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{debtor.city || "—"}</td>
@@ -256,33 +280,18 @@ const Debited = () => {
                 ))}
               </tbody>
             </table>
-          </div>
-        )}
-
-        {!isLoading && !isError && debtors.length > 0 && (
-          <div className="flex items-center justify-between border-t border-gray-100 px-4 py-3 text-xs text-gray-500">
-            <span>
-              Page {meta.page} of {meta.totalPages} · {meta.total} customer{meta.total === 1 ? "" : "s"}{" "}
-              {statusTab === "PENDING" ? "pending" : "settled"}
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={meta.page <= 1}
-                onClick={() => setAppliedFilters((prev) => ({ ...prev, page: Math.max(1, meta.page - 1) }))}
-                className="rounded-lg border border-gray-200 px-3 py-1.5 font-medium hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
-              >
-                Previous
-              </button>
-              <button
-                type="button"
-                disabled={meta.page >= meta.totalPages}
-                onClick={() => setAppliedFilters((prev) => ({ ...prev, page: Math.min(meta.totalPages, meta.page + 1) }))}
-                className="rounded-lg border border-gray-200 px-3 py-1.5 font-medium hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
-              >
-                Next
-              </button>
-            </div>
+            <InfiniteScrollFooter
+              hasNextPage={hasNextPage}
+              isFetching={isFetching}
+              isFetchingNextPage={isFetchingNextPage}
+              isError={isFetchNextPageError}
+              // cancelRefetch: false — never abort an in-flight refetch to start the next page.
+              onLoadMore={() => fetchNextPage({ cancelRefetch: false })}
+              loadedCount={debtors.length}
+              total={debtorTotal}
+              scrollRoot={scrollRoot}
+              itemLabel={statusTab === "PENDING" ? "pending customers" : "settled customers"}
+            />
           </div>
         )}
       </div>

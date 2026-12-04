@@ -2,7 +2,8 @@ import type { AxiosResponse } from "axios";
 
 type PaginatedBody<T> = {
     data: T[];
-    meta?: { page: number; limit: number; total: number; totalPages: number };
+    // `limit` isn't read here; it's optional so services whose meta type omits it (e.g. sells) fit.
+    meta?: { page: number; limit?: number; total: number; totalPages: number };
 };
 
 /** `getNextPageParam` for a useInfiniteQuery over a `{ data, meta }` paginated endpoint. Stops

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
@@ -10,7 +10,10 @@ import expenseService, { type ExpenseEntryData, type ExpenseFilters } from "@/se
 import { expenseFilterSchema, type ExpenseFilterValues } from "@/validation/expense.validation";
 import { useDebounce } from "@/hook/useDebounce";
 import { initSocket } from "@/services/socket.service";
-import { formatDisplayDate } from "@/shared/utils/date";
+import { formatDisplayDate, getTodayISODate } from "@/shared/utils/date";
+import { FEED_BATCH_SIZE } from "@/shared/constants/pagination";
+import { flattenUniqueById, getNextPageParam } from "@/shared/utils/pagination";
+import InfiniteScrollFooter from "@/shared/components/InfiniteScrollFooter";
 import ExpenseStatusBadge from "./components/ExpenseStatusBadge";
 import ExpenseViewModal from "./components/ExpenseViewModal";
 import ExpenseFormModal from "./components/ExpenseFormModal";
@@ -20,8 +23,6 @@ interface ApiErrorLike {
   response?: { data?: { message?: string } };
   message?: string;
 }
-
-const PAGE_SIZE = 10;
 
 const STATUS_OPTIONS = [
   { value: "", label: "All Status" },
@@ -97,7 +98,13 @@ const Expense = () => {
 
   const canViewAll = isAdmin || pagePermission.viewAllRecords;
 
-  const [appliedFilters, setAppliedFilters] = useState<ExpenseFilters>(initialStatus ? { status: initialStatus } : {});
+  // Defaults to today's records: the date pickers start on today, and Reset goes back to today.
+  const [today] = useState(getTodayISODate);
+  const [appliedFilters, setAppliedFilters] = useState<ExpenseFilters>({
+    startDate: today,
+    endDate: today,
+    ...(initialStatus ? { status: initialStatus } : {}),
+  });
   const filterFormRef = useRef<FormikProps<ExpenseFilterValues>>(null);
 
   const [viewEntry, setViewEntry] = useState<ExpenseEntryData | null>(null);
@@ -107,25 +114,33 @@ const Expense = () => {
   const [approveEntry, setApproveEntry] = useState<ExpenseEntryData | null>(null);
   const [rejectEntry, setRejectEntry] = useState<ExpenseEntryData | null>(null);
 
-  const queryFilters = useMemo<ExpenseFilters>(
-    () => ({ ...appliedFilters, page: appliedFilters.page ?? 1, limit: PAGE_SIZE }),
-    [appliedFilters]
-  );
-
+  // Infinite feed: the first batch loads up front and the next one loads when the list is
+  // scrolled to the bottom (see InfiniteScrollFooter). Filters are part of the key, so any change
+  // restarts the feed from the first batch.
+  const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
   const {
     data: expenseResponse,
     isLoading,
     isFetching,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    hasNextPage,
+    fetchNextPage,
     isError,
     error,
-  } = useQuery({
-    queryKey: ["expense", queryFilters],
-    queryFn: ({ signal }) => expenseService.getExpenseEntries(queryFilters, { signal }),
+  } = useInfiniteQuery({
+    queryKey: ["expense", "infinite", appliedFilters],
+    queryFn: ({ pageParam, signal }) =>
+      expenseService.getExpenseEntries({ ...appliedFilters, page: pageParam, limit: FEED_BATCH_SIZE }, { signal }),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => getNextPageParam(lastPage, FEED_BATCH_SIZE),
     enabled: pagePermission.canRead,
   });
 
-  const expenseList = expenseResponse?.data?.data || [];
-  const meta = expenseResponse?.data?.meta || { page: 1, limit: PAGE_SIZE, total: 0, totalPages: 1 };
+  const expenseList = useMemo(() => flattenUniqueById(expenseResponse?.pages), [expenseResponse]);
+  const expenseTotal = expenseResponse?.pages.at(-1)?.data?.meta?.total ?? 0;
+  // If a later batch fails, the loaded rows stay and the footer offers a retry.
+  const initialLoadError = isError && !expenseResponse;
 
   const deleteMutation = useMutation({
     mutationFn: (id: number) => expenseService.deleteExpenseEntry(id),
@@ -170,12 +185,14 @@ const Expense = () => {
   });
 
   const hasActiveFilters = Boolean(
-    appliedFilters.search || appliedFilters.status || appliedFilters.startDate || appliedFilters.endDate
+    appliedFilters.search || appliedFilters.status || appliedFilters.startDate !== today || appliedFilters.endDate !== today
   );
 
   const handleReset = () => {
-    filterFormRef.current?.resetForm();
-    setAppliedFilters({});
+    // Clears everything, including a status that came from a dashboard link, so the form is
+    // reset to today's dates with no status (not back to its initial values).
+    filterFormRef.current?.resetForm({ values: { search: "", status: "", startDate: today, endDate: today } });
+    setAppliedFilters({ startDate: today, endDate: today });
   };
 
   if (!pagePermission.canRead) {
@@ -194,7 +211,7 @@ const Expense = () => {
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <Formik
           innerRef={filterFormRef}
-          initialValues={{ search: "", status: initialStatus, startDate: "", endDate: "" } as ExpenseFilterValues}
+          initialValues={{ search: "", status: initialStatus, startDate: today, endDate: today } as ExpenseFilterValues}
           validate={(values) => {
             const result = expenseFilterSchema.safeParse(values);
             return result.success ? {} : { search: result.error.issues[0]?.message };
@@ -278,7 +295,7 @@ const Expense = () => {
           <div className="flex h-48 items-center justify-center">
             <div className="h-8 w-8 animate-spin rounded-full border-4 border-blue-500 border-t-transparent"></div>
           </div>
-        ) : isError ? (
+        ) : initialLoadError ? (
           <div className="flex h-48 flex-col items-center justify-center text-red-500 gap-1 text-center px-4">
             <AlertTriangle className="h-8 w-8" />
             <p className="text-sm font-semibold">
@@ -291,9 +308,9 @@ const Expense = () => {
             <p className="text-sm font-medium text-gray-500">No expense records found.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div ref={setScrollRoot} className="max-h-[70vh] overflow-auto">
             <table className="min-w-full divide-y divide-gray-200 text-left text-sm">
-              <thead className="bg-gray-50 text-xs font-semibold uppercase tracking-wider text-gray-600">
+              <thead className="sticky top-0 z-10 bg-gray-50 text-xs font-semibold uppercase tracking-wider text-gray-600">
                 <tr>
                   <th className="px-4 py-3 whitespace-nowrap">Sr No</th>
                   <th className="px-4 py-3 whitespace-nowrap">Name</th>
@@ -308,9 +325,7 @@ const Expense = () => {
               <tbody className="divide-y divide-gray-100">
                 {expenseList.map((entry, idx) => (
                   <tr key={entry.id} className="hover:bg-gray-50">
-                    <td className="px-4 py-3 whitespace-nowrap text-gray-500">
-                      {(meta.page - 1) * meta.limit + idx + 1}
-                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap text-gray-500">{idx + 1}</td>
                     <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">{entry.name}</td>
                     <td className="px-4 py-3 text-gray-800 whitespace-nowrap">{entry.product || "—"}</td>
                     {canViewAll && (
@@ -377,33 +392,18 @@ const Expense = () => {
                 ))}
               </tbody>
             </table>
-          </div>
-        )}
-
-        {!isLoading && !isError && expenseList.length > 0 && (
-          <div className="flex items-center justify-between border-t border-gray-100 px-4 py-3 text-xs text-gray-500">
-            <span>
-              Page {meta.page} of {meta.totalPages} · {meta.total} total entries
-              {isFetching && <span className="ml-2 text-gray-400">(refreshing…)</span>}
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={meta.page <= 1}
-                onClick={() => setAppliedFilters((prev) => ({ ...prev, page: Math.max(1, meta.page - 1) }))}
-                className="rounded-lg border border-gray-200 px-3 py-1.5 font-medium hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
-              >
-                Previous
-              </button>
-              <button
-                type="button"
-                disabled={meta.page >= meta.totalPages}
-                onClick={() => setAppliedFilters((prev) => ({ ...prev, page: Math.min(meta.totalPages, meta.page + 1) }))}
-                className="rounded-lg border border-gray-200 px-3 py-1.5 font-medium hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
-              >
-                Next
-              </button>
-            </div>
+            <InfiniteScrollFooter
+              hasNextPage={hasNextPage}
+              isFetching={isFetching}
+              isFetchingNextPage={isFetchingNextPage}
+              isError={isFetchNextPageError}
+              // cancelRefetch: false — never abort an in-flight refetch to start the next page.
+              onLoadMore={() => fetchNextPage({ cancelRefetch: false })}
+              loadedCount={expenseList.length}
+              total={expenseTotal}
+              scrollRoot={scrollRoot}
+              itemLabel="expenses"
+            />
           </div>
         )}
       </div>

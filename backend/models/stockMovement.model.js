@@ -26,7 +26,12 @@ const StockMovement = sequelize.define(
         "RETURN",
         "ADJUSTMENT",
         "DAMAGE",
-        "TRANSFER"
+        "TRANSFER",
+        // Already in the live DB's enum, and existing rows use them. Leaving them out made the
+        // startup sync({alter:true}) try to drop them, which fails with "Data truncated for
+        // column 'type'" and stops the server from starting.
+        "SALE_CANCEL_RESTOCK",
+        "SALE_CANCEL_WRITEOFF"
       ),
       allowNull: false,
     },

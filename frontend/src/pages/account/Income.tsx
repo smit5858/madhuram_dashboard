@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import toast from "react-hot-toast";
 import { Field, Form, Formik, useFormikContext, type FormikProps } from "formik";
@@ -10,7 +10,10 @@ import { incomeFilterSchema, type IncomeFilterValues } from "@/validation/income
 import { useDebounce } from "@/hook/useDebounce";
 import { PAYMENT_METHOD_OPTIONS } from "@/shared/constants/paymentMethod";
 import { STATUS_LABEL, STATUS_BADGE_CLASS } from "@/shared/constants/courierStatus";
-import { formatDisplayDate } from "@/shared/utils/date";
+import { formatDisplayDate, getTodayISODate } from "@/shared/utils/date";
+import { FEED_BATCH_SIZE } from "@/shared/constants/pagination";
+import { flattenUniqueById, getNextPageParam } from "@/shared/utils/pagination";
+import InfiniteScrollFooter from "@/shared/components/InfiniteScrollFooter";
 import IncomeViewModal from "./components/IncomeViewModal";
 import IncomeFormModal from "./components/IncomeFormModal";
 import IncomeStatusBadge from "./components/IncomeStatusBadge";
@@ -20,8 +23,6 @@ interface ApiErrorLike {
   response?: { data?: { message?: string } };
   message?: string;
 }
-
-const PAGE_SIZE_OPTIONS = [10, 25, 50];
 
 const STATUS_OPTIONS = [
   { value: "", label: "All Status" },
@@ -75,8 +76,9 @@ const Income = () => {
     );
   }, [permissions]);
 
-  const [appliedFilters, setAppliedFilters] = useState<IncomeFilters>({});
-  const [pageSize, setPageSize] = useState(10);
+  // Defaults to today's records: the date pickers start on today, and Reset goes back to today.
+  const [today] = useState(getTodayISODate);
+  const [appliedFilters, setAppliedFilters] = useState<IncomeFilters>({ startDate: today, endDate: today });
   const filterFormRef = useRef<FormikProps<IncomeFilterValues>>(null);
 
   const [viewEntry, setViewEntry] = useState<IncomeEntryData | null>(null);
@@ -85,38 +87,55 @@ const Income = () => {
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [approveEntry, setApproveEntry] = useState<IncomeEntryData | null>(null);
 
-  const queryFilters = useMemo<IncomeFilters>(
-    () => ({ ...appliedFilters, page: appliedFilters.page ?? 1, limit: pageSize }),
-    [appliedFilters, pageSize]
-  );
-
+  // Infinite feed: the first batch loads up front and the next one loads when the list is
+  // scrolled to the bottom (see InfiniteScrollFooter). Filters are part of the key, so any change
+  // restarts the feed from the first batch.
+  const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
   const {
     data: incomeResponse,
     isLoading,
     isFetching,
+    isFetchingNextPage,
+    isFetchNextPageError,
+    hasNextPage,
+    fetchNextPage,
     isError,
     error,
-  } = useQuery({
-    queryKey: ["income", queryFilters],
-    queryFn: ({ signal }) => incomeService.getIncomeEntries(queryFilters, { signal }),
+  } = useInfiniteQuery({
+    queryKey: ["income", "infinite", appliedFilters],
+    queryFn: ({ pageParam, signal }) =>
+      incomeService.getIncomeEntries({ ...appliedFilters, page: pageParam, limit: FEED_BATCH_SIZE }, { signal }),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => getNextPageParam(lastPage, FEED_BATCH_SIZE),
     enabled: pagePermission.canRead,
   });
 
-  const incomeList = incomeResponse?.data?.data || [];
-  const meta = incomeResponse?.data?.meta || { page: 1, limit: pageSize, total: 0, totalPages: 1 };
+  const incomeList = useMemo(() => flattenUniqueById(incomeResponse?.pages), [incomeResponse]);
+  const incomeTotal = incomeResponse?.pages.at(-1)?.data?.meta?.total ?? 0;
+  // If a later batch fails, the loaded rows stay and the footer offers a retry.
+  const initialLoadError = isError && !incomeResponse;
 
-  const [dailyPage, setDailyPage] = useState(1);
+  const [dailyScrollRoot, setDailyScrollRoot] = useState<HTMLDivElement | null>(null);
   const {
     data: dailyResponse,
     isLoading: isDailyLoading,
-    isError: isDailyError,
-  } = useQuery({
-    queryKey: ["daily-balances", dailyPage],
-    queryFn: ({ signal }) => incomeService.getDailyBalances({ page: dailyPage, limit: 10 }, { signal }),
+    isError: isDailyQueryError,
+    isFetching: isDailyFetching,
+    isFetchingNextPage: isDailyFetchingNextPage,
+    isFetchNextPageError: isDailyFetchNextPageError,
+    hasNextPage: hasDailyNextPage,
+    fetchNextPage: fetchDailyNextPage,
+  } = useInfiniteQuery({
+    queryKey: ["daily-balances", "infinite"],
+    queryFn: ({ pageParam, signal }) =>
+      incomeService.getDailyBalances({ page: pageParam, limit: FEED_BATCH_SIZE }, { signal }),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => getNextPageParam(lastPage, FEED_BATCH_SIZE),
     enabled: pagePermission.canRead,
   });
-  const dailyList = dailyResponse?.data?.data || [];
-  const dailyMeta = dailyResponse?.data?.meta || { page: 1, limit: 10, total: 0, totalPages: 1 };
+  const dailyList = useMemo(() => flattenUniqueById(dailyResponse?.pages), [dailyResponse]);
+  const dailyTotal = dailyResponse?.pages.at(-1)?.data?.meta?.total ?? 0;
+  const isDailyError = isDailyQueryError && !dailyResponse;
 
   const deleteMutation = useMutation({
     mutationFn: (id: number) => incomeService.deleteIncomeEntry(id),
@@ -147,12 +166,16 @@ const Income = () => {
   });
 
   const hasActiveFilters = Boolean(
-    appliedFilters.search || appliedFilters.paymentMethod || appliedFilters.status || appliedFilters.startDate || appliedFilters.endDate
+    appliedFilters.search ||
+      appliedFilters.paymentMethod ||
+      appliedFilters.status ||
+      appliedFilters.startDate !== today ||
+      appliedFilters.endDate !== today
   );
 
   const handleReset = () => {
     filterFormRef.current?.resetForm();
-    setAppliedFilters({});
+    setAppliedFilters({ startDate: today, endDate: today });
   };
 
   if (!pagePermission.canRead) {
@@ -171,7 +194,7 @@ const Income = () => {
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm flex items-center justify-between text-xs">
           <Formik
             innerRef={filterFormRef}
-            initialValues={{ search: "", paymentMethod: "", status: "", startDate: "", endDate: "" } as IncomeFilterValues}
+            initialValues={{ search: "", paymentMethod: "", status: "", startDate: today, endDate: today } as IncomeFilterValues}
             validate={(values) => {
               const result = incomeFilterSchema.safeParse(values);
               return result.success ? {} : { search: result.error.issues[0]?.message };
@@ -265,7 +288,7 @@ const Income = () => {
           <div className="flex h-48 items-center justify-center">
             <div className="h-8 w-8 animate-spin rounded-full border-4 border-blue-500 border-t-transparent"></div>
           </div>
-        ) : isError ? (
+        ) : initialLoadError ? (
           <div className="flex h-48 flex-col items-center justify-center text-red-500 gap-1 text-center px-4">
             <p className="text-sm font-semibold">
               {(error as ApiErrorLike)?.response?.data?.message || (error as ApiErrorLike)?.message || "Failed to load income records"}
@@ -274,9 +297,9 @@ const Income = () => {
         ) : incomeList.length === 0 ? (
           <div className="flex h-48 items-center justify-center text-sm text-gray-500">No income records found.</div>
         ) : (
-          <div className="overflow-x-auto">
+          <div ref={setScrollRoot} className="max-h-[70vh] overflow-auto">
             <table className="min-w-full divide-y divide-gray-200 text-left text-sm">
-              <thead className="bg-gray-50 text-xs font-semibold uppercase tracking-wider text-gray-600">
+              <thead className="sticky top-0 z-10 bg-gray-50 text-xs font-semibold uppercase tracking-wider text-gray-600">
                 <tr>
                   <th className="px-4 py-3 whitespace-nowrap">Sr No</th>
                   <th className="px-4 py-3 whitespace-nowrap">Customer Name</th>
@@ -294,9 +317,7 @@ const Income = () => {
               <tbody className="divide-y divide-gray-100">
                 {incomeList.map((entry, idx) => (
                   <tr key={entry.id} className="hover:bg-gray-50">
-                    <td className="px-4 py-3 whitespace-nowrap text-gray-500">
-                      {(meta.page - 1) * meta.limit + idx + 1}
-                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap text-gray-500">{idx + 1}</td>
                     <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">{entry.customerName}</td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <div className="text-gray-800 max-w-50 truncate" title={entry.productName || "—"}>
@@ -386,52 +407,18 @@ const Income = () => {
                 ))}
               </tbody>
             </table>
-          </div>
-        )}
-
-        {!isLoading && !isError && incomeList.length > 0 && (
-          <div className="flex flex-col gap-3 border-t border-gray-100 px-4 py-3 text-xs text-gray-500 sm:flex-row sm:items-center sm:justify-between">
-            <span>
-              Page {meta.page} of {meta.totalPages} · {meta.total} records
-              {isFetching && <span className="ml-2 text-gray-400">(refreshing…)</span>}
-            </span>
-            <div className="flex items-center gap-3">
-              <label className="flex items-center gap-1.5 text-gray-500">
-                Rows:
-                <select
-                  value={pageSize}
-                  onChange={(e) => {
-                    setPageSize(Number(e.target.value));
-                    setAppliedFilters((prev) => ({ ...prev, page: 1 }));
-                  }}
-                  className="rounded-lg border border-gray-200 px-2 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
-                >
-                  {PAGE_SIZE_OPTIONS.map((size) => (
-                    <option key={size} value={size}>
-                      {size}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={meta.page <= 1}
-                  onClick={() => setAppliedFilters((prev) => ({ ...prev, page: Math.max(1, meta.page - 1) }))}
-                  className="rounded-lg border border-gray-200 px-3 py-1.5 font-medium hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  disabled={meta.page >= meta.totalPages}
-                  onClick={() => setAppliedFilters((prev) => ({ ...prev, page: Math.min(meta.totalPages, meta.page + 1) }))}
-                  className="rounded-lg border border-gray-200 px-3 py-1.5 font-medium hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
-                >
-                  Next
-                </button>
-              </div>
-            </div>
+            <InfiniteScrollFooter
+              hasNextPage={hasNextPage}
+              isFetching={isFetching}
+              isFetchingNextPage={isFetchingNextPage}
+              isError={isFetchNextPageError}
+              // cancelRefetch: false — never abort an in-flight refetch to start the next page.
+              onLoadMore={() => fetchNextPage({ cancelRefetch: false })}
+              loadedCount={incomeList.length}
+              total={incomeTotal}
+              scrollRoot={scrollRoot}
+              itemLabel="income records"
+            />
           </div>
         )}
       </div>
@@ -448,9 +435,9 @@ const Income = () => {
           ) : dailyList.length === 0 ? (
             <div className="flex h-32 items-center justify-center text-sm text-gray-500">No daily balance records yet.</div>
           ) : (
-            <div className="overflow-x-auto">
+            <div ref={setDailyScrollRoot} className="max-h-[70vh] overflow-auto">
               <table className="min-w-full divide-y divide-gray-200 text-left text-sm">
-                <thead className="bg-gray-50 text-xs font-semibold uppercase tracking-wider text-gray-600">
+                <thead className="sticky top-0 z-10 bg-gray-50 text-xs font-semibold uppercase tracking-wider text-gray-600">
                   <tr>
                     <th className="px-4 py-3 whitespace-nowrap">Sr No</th>
                     <th className="px-4 py-3 whitespace-nowrap">Date</th>
@@ -463,7 +450,7 @@ const Income = () => {
                 <tbody className="divide-y divide-gray-100">
                   {dailyList.map((row, idx) => (
                     <tr key={row.id} className="hover:bg-gray-50">
-                      <td className="px-4 py-3 whitespace-nowrap text-gray-500">{(dailyMeta.page - 1) * dailyMeta.limit + idx + 1}</td>
+                      <td className="px-4 py-3 whitespace-nowrap text-gray-500">{idx + 1}</td>
                       <td className="px-4 py-3 whitespace-nowrap text-gray-700">{row.date}</td>
                       <td className="px-4 py-3 whitespace-nowrap text-gray-700">{formatCurrency(row.openingBalance)}</td>
                       <td className="px-4 py-3 whitespace-nowrap text-emerald-700 font-medium">{formatCurrency(row.totalIn)}</td>
@@ -473,32 +460,17 @@ const Income = () => {
                   ))}
                 </tbody>
               </table>
-            </div>
-          )}
-
-          {!isDailyLoading && !isDailyError && dailyList.length > 0 && (
-            <div className="flex items-center justify-between border-t border-gray-100 px-4 py-3 text-xs text-gray-500">
-              <span>
-                Page {dailyMeta.page} of {dailyMeta.totalPages} · {dailyMeta.total} days
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={dailyMeta.page <= 1}
-                  onClick={() => setDailyPage((p) => Math.max(1, p - 1))}
-                  className="rounded-lg border border-gray-200 px-3 py-1.5 font-medium hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  disabled={dailyMeta.page >= dailyMeta.totalPages}
-                  onClick={() => setDailyPage((p) => Math.min(dailyMeta.totalPages, p + 1))}
-                  className="rounded-lg border border-gray-200 px-3 py-1.5 font-medium hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
-                >
-                  Next
-                </button>
-              </div>
+              <InfiniteScrollFooter
+                hasNextPage={hasDailyNextPage}
+                isFetching={isDailyFetching}
+                isFetchingNextPage={isDailyFetchingNextPage}
+                isError={isDailyFetchNextPageError}
+                onLoadMore={() => fetchDailyNextPage({ cancelRefetch: false })}
+                loadedCount={dailyList.length}
+                total={dailyTotal}
+                scrollRoot={dailyScrollRoot}
+                itemLabel="days"
+              />
             </div>
           )}
         </div>

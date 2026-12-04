@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
@@ -35,6 +35,9 @@ import { validatePaymentRows, sumPaymentRows, needsBankAccount, PAYMENT_ENTRY_ME
 import { blurNumberInputOnWheel } from "@/shared/utils/input";
 import { formatDisplayDate, getFirstOfMonthISODate, getTodayISODate } from "@/shared/utils/date";
 import { normalizePhoneDigits, formatPhoneDisplay } from "@/shared/utils/phone";
+import { FEED_BATCH_SIZE } from "@/shared/constants/pagination";
+import { flattenUniqueById, getNextPageParam } from "@/shared/utils/pagination";
+import InfiniteScrollFooter from "@/shared/components/InfiniteScrollFooter";
 
 interface FormItem {
   /** Set only for a line that already exists as a SaleItem on the backend (populated when
@@ -97,6 +100,11 @@ const ORDER_STATUS_OPTIONS = [
 // services/platform.service.ts, shared with the Lead form's platform picker). "Repeat" and
 // "Other" are always appended locally as fixed options — see resolvedPlatform below — never
 // persisted as a Platform row.
+interface ApiErrorLike {
+  response?: { data?: { message?: string } };
+  message?: string;
+}
+
 const PLATFORM_REPEAT = "Repeat";
 const PLATFORM_OTHER = "Other";
 
@@ -179,9 +187,15 @@ const Sells = () => {
   const initialStatus = searchParams.get("status") || "";
 
   // Filters State
-  const [appliedFilters, setAppliedFilters] = useState<SalesFilters>(initialStatus ? { status: initialStatus } : {});
-  const [pageSize, setPageSize] = useState(10);
+  // Defaults to today's sales: the date pickers start on today, and Reset goes back to today.
+  const [today] = useState(getTodayISODate);
+  const [appliedFilters, setAppliedFilters] = useState<SalesFilters>({
+    startDate: today,
+    endDate: today,
+    ...(initialStatus ? { status: initialStatus } : {}),
+  });
   const [isExportOpen, setIsExportOpen] = useState(false);
+  const [sellsScrollRoot, setSellsScrollRoot] = useState<HTMLDivElement | null>(null);
 
   // Query: Sells Totals (server-side authorization scoped). Uses the same filters as the table;
   // with no date range picked, the cards default to the current month (so they reset monthly).
@@ -191,7 +205,12 @@ const Sells = () => {
     page: undefined,
     ...(hasDateFilter ? {} : { startDate: getFirstOfMonthISODate(), endDate: getTodayISODate() }),
   };
-  const totalsPeriodLabel = hasDateFilter ? "selected period" : "this month";
+  const totalsPeriodLabel =
+    appliedFilters.startDate === today && appliedFilters.endDate === today
+      ? "today"
+      : hasDateFilter
+        ? "selected period"
+        : "this month";
   const { data: totalsResponse } = useQuery({
     queryKey: ["sells-totals", totalsFilters],
     queryFn: () => saleService.getSellsTotals(totalsFilters),
@@ -205,20 +224,28 @@ const Sells = () => {
     totalSalesCount: 0,
   };
 
-  // Query: Sells List
+  // Query: Sells List. An infinite feed: the first batch loads up front and the next one loads
+  // when the table is scrolled to the bottom (see InfiniteScrollFooter).
   const {
     data: sellsResponse,
     isLoading: isSellsLoading,
-    error: sellsError,
-  } = useQuery({
-    queryKey: ["sells", appliedFilters, pageSize],
-    queryFn: ({ signal }) =>
-      saleService.getSales(
-        { ...appliedFilters, page: appliedFilters.page ?? 1, limit: pageSize },
-        { signal }
-      ),
+    isError: isSellsQueryError,
+    error: sellsQueryError,
+    isFetching: isSellsFetching,
+    isFetchingNextPage: isSellsFetchingNextPage,
+    isFetchNextPageError: isSellsFetchNextPageError,
+    hasNextPage: hasSellsNextPage,
+    fetchNextPage: fetchSellsNextPage,
+  } = useInfiniteQuery({
+    queryKey: ["sells", "infinite", appliedFilters],
+    queryFn: ({ pageParam, signal }) =>
+      saleService.getSales({ ...appliedFilters, page: pageParam, limit: FEED_BATCH_SIZE }, { signal }),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => getNextPageParam(lastPage, FEED_BATCH_SIZE),
     enabled: pagePermission.canRead,
   });
+  // If a later batch fails, the loaded rows stay and the footer offers a retry.
+  const sellsError = isSellsQueryError && !sellsResponse ? sellsQueryError : null;
 
   // Query: Products List (for dropdowns and stock display) — only active/sellable products.
   // The product picker needs the ENTIRE active catalog, not one page of it, but the backend
@@ -310,13 +337,8 @@ const Sells = () => {
 
   const productsListData = productsResponse?.data?.data;
   const productsList: ProductData[] = useMemo(() => productsListData || [], [productsListData]);
-  const sellsList: SaleData[] = sellsResponse?.data?.data || [];
-
-  const paginationMeta = sellsResponse?.data?.meta || {
-    page: appliedFilters.page ?? 1,
-    totalPages: 1,
-    total: sellsList.length,
-  };
+  const sellsList: SaleData[] = useMemo(() => flattenUniqueById(sellsResponse?.pages), [sellsResponse]);
+  const sellsTotal = sellsResponse?.pages.at(-1)?.data?.meta?.total ?? 0;
 
   // Modal States
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -338,9 +360,10 @@ const Sells = () => {
 
   // Form State
   const [customerId, setCustomerId] = useState<number | null>(null);
-  const [customerLookupStatus, setCustomerLookupStatus] = useState<
-    "idle" | "loading" | "found" | "not_found"
-  >("idle");
+  const [customerLookupStatus, setCustomerLookupStatus] = useState<"idle" | "found" | "not_found">("idle");
+  // Phone number whose lookup has finished. "Searching…" is derived from it (see
+  // isCustomerLookupPending) rather than kept as a status set synchronously inside the lookup effect.
+  const [lookedUpPhone, setLookedUpPhone] = useState("");
   const [foundCustomerInfo, setFoundCustomerInfo] = useState<string | null>(null);
   const [customerSuggestions, setCustomerSuggestions] = useState<CustomerData[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -446,22 +469,29 @@ const Sells = () => {
 
   // Debounced Customer Phone Lookup & Autocomplete for Sells Entry
   const debouncedCustomerPhone = useDebounce(customerNumber, 350);
+  // Latest typed number, so a lookup that resolves after the box was cleared (see the phone
+  // input's onChange) is dropped instead of restoring stale suggestions.
+  const latestCustomerNumberRef = useRef(customerNumber);
+  useEffect(() => {
+    latestCustomerNumberRef.current = customerNumber;
+  });
 
   useEffect(() => {
     // Only perform auto-lookup when adding a new sale (not editing)
     if (selectedSale) return;
 
+    // Fewer than 2 digits: nothing to look up. Clearing the previous result for that case
+    // happens in the phone input's onChange, not here.
     const cleanPhone = debouncedCustomerPhone.trim();
     if (cleanPhone.length >= 2) {
       let isMounted = true;
-      if (cleanPhone.length >= 10) {
-        setCustomerLookupStatus("loading");
-      }
+      const isStale = () => !isMounted || latestCustomerNumberRef.current.trim().length < 2;
 
       customerService
         .getCustomers({ search: cleanPhone, limit: 6 })
         .then((res) => {
-          if (!isMounted) return;
+          if (isStale()) return;
+          setLookedUpPhone(cleanPhone);
           const matches = res.data?.data || [];
           setCustomerSuggestions(matches);
 
@@ -485,7 +515,8 @@ const Sells = () => {
           }
         })
         .catch(() => {
-          if (!isMounted) return;
+          if (isStale()) return;
+          setLookedUpPhone(cleanPhone);
           setCustomerSuggestions([]);
           if (cleanPhone.length >= 10) {
             setCustomerId(null);
@@ -497,17 +528,17 @@ const Sells = () => {
       return () => {
         isMounted = false;
       };
-    } else {
-      setCustomerSuggestions([]);
-      setShowSuggestions(false);
-      setCustomerLookupStatus("idle");
-      setFoundCustomerInfo(null);
-      setCustomerId(null);
     }
   }, [debouncedCustomerPhone, selectedSale]);
 
+  // A full 10-digit number typed on a new sale whose lookup hasn't come back yet. This covers the
+  // debounce wait too, so "Searching…" shows as soon as the 10th digit is typed.
+  const isCustomerLookupPending =
+    !selectedSale && customerNumber.trim().length >= 10 && lookedUpPhone !== customerNumber.trim();
+
   const handleSelectCustomer = (cust: CustomerData) => {
     setCustomerId(cust.id || null);
+    setLookedUpPhone(cust.phone);
     setCustomerNumber(cust.phone);
     setCustomerName(cust.name);
     if (cust.city) setCity(cust.city);
@@ -589,7 +620,7 @@ const Sells = () => {
         navigate("/sells");
       }
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(
         err.response?.data?.message ||
         err.message ||
@@ -609,7 +640,7 @@ const Sells = () => {
       queryClient.invalidateQueries({ queryKey: ["customers"] });
       closeModal();
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(
         err.response?.data?.message || err.message || "Failed to update sale"
       );
@@ -644,7 +675,7 @@ const Sells = () => {
       queryClient.invalidateQueries({ queryKey: ["products"] });
       setCancelSaleId(null);
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(
         err.response?.data?.message || err.message || "Failed to delete sale"
       );
@@ -676,7 +707,7 @@ const Sells = () => {
       queryClient.invalidateQueries({ queryKey: ["sale-detail", selectedSale?.id] });
       setDetailPaymentRows([]);
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to record payment");
     },
   });
@@ -716,7 +747,7 @@ const Sells = () => {
       queryClient.invalidateQueries({ queryKey: ["sells-totals"] });
       queryClient.invalidateQueries({ queryKey: ["customers"] });
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to update payment");
     },
   });
@@ -731,7 +762,7 @@ const Sells = () => {
       queryClient.invalidateQueries({ queryKey: ["sells-totals"] });
       queryClient.invalidateQueries({ queryKey: ["customers"] });
     },
-    onError: (err: any) => {
+    onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to delete payment");
     },
   });
@@ -863,7 +894,8 @@ const Sells = () => {
       const res = await saleService.getSaleById(sell.id);
       const fullSale = res.data?.data || sell;
       openEditModal(fullSale);
-    } catch (err: any) {
+    } catch (caught) {
+      const err = caught as ApiErrorLike;
       toast.error(err.response?.data?.message || err.message || "Could not load the sale for editing");
     } finally {
       setLoadingEditSaleId(null);
@@ -955,7 +987,7 @@ const Sells = () => {
   const handleItemChange = (
     index: number,
     field: keyof FormItem,
-    value: any
+    value: FormItem[keyof FormItem]
   ) => {
     setItems((prev) => {
       const copy = [...prev];
@@ -1089,7 +1121,8 @@ const Sells = () => {
             setOriginalItemsById((prev) => ({ ...prev, [savedId]: { quantity: newQuantity, sellingPrice: newPrice, notes: newNotes || undefined } }));
           }
         }
-      } catch (err: any) {
+      } catch (caught) {
+        const err = caught as ApiErrorLike;
         toast.error(err.response?.data?.message || err.message || "Failed to update product items");
         return;
       }
@@ -1238,7 +1271,8 @@ const Sells = () => {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
-    } catch (err: any) {
+    } catch (caught) {
+      const err = caught as ApiErrorLike;
       toast.error(err.response?.data?.message || "Export failed");
     }
   };
@@ -1360,7 +1394,7 @@ const Sells = () => {
 
       {/* Filter Section */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <Formik initialValues={{ search: "", startDate: "", endDate: "", status: initialStatus }} onSubmit={() => { }}>
+        <Formik initialValues={{ search: "", startDate: today, endDate: today, status: initialStatus }} onSubmit={() => { }}>
           {({ resetForm }) => (
             <Form className="flex flex-col gap-3 sm:flex-row sm:items-center">
               <FilterSync setAppliedFilters={setAppliedFilters} />
@@ -1422,8 +1456,8 @@ const Sells = () => {
               <button
                 type="button"
                 onClick={() => {
-                  resetForm();
-                  setAppliedFilters({});
+                  resetForm({ values: { search: "", startDate: today, endDate: today, status: "" } });
+                  setAppliedFilters({ startDate: today, endDate: today });
                 }}
                 className="rounded-full border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
               >
@@ -1500,7 +1534,7 @@ const Sells = () => {
               Failed to load sells list
             </p>
             <p className="text-xs text-slate-400 mt-1">
-              {(sellsError as any).message || "An unexpected error occurred"}
+              {(sellsError as ApiErrorLike).message || "An unexpected error occurred"}
             </p>
           </div>
         ) : !pagePermission.canRead ? (
@@ -1522,9 +1556,9 @@ const Sells = () => {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div ref={setSellsScrollRoot} className="max-h-[70vh] overflow-auto">
             <table className="w-full border-collapse text-left text-xs text-slate-600">
-              <thead className="bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-700 border-b border-slate-200">
+              <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-700 border-b border-slate-200">
                 <tr>
                   <th className="px-4 py-3.5 whitespace-nowrap">Sr No.</th>
                   <th className="px-4 py-3.5 whitespace-nowrap">Invoice #</th>
@@ -1675,59 +1709,18 @@ const Sells = () => {
                 ))}
               </tbody>
             </table>
-          </div>
-        )}
-
-        {!isSellsLoading && !sellsError && pagePermission.canRead && sellsList.length > 0 && (
-          <div className="flex flex-col gap-3 border-t border-slate-100 px-4 py-3 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between">
-            <span>
-              Page {paginationMeta.page} of {paginationMeta.totalPages} · {paginationMeta.total} records
-            </span>
-            <div className="flex items-center gap-3">
-              <label className="flex items-center gap-1.5 text-slate-500">
-                Rows:
-                <select
-                  value={pageSize}
-                  onChange={(e) => {
-                    const nextPageSize = Number(e.target.value);
-                    setPageSize(nextPageSize);
-                    setAppliedFilters((prev) => ({ ...prev, page: 1 }));
-                  }}
-                  className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700 focus:border-[#3d6fe0] focus:outline-none"
-                >
-                  {[10, 20, 50, 100].map((size) => (
-                    <option key={size} value={size}>
-                      {size}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={paginationMeta.page <= 1}
-                  onClick={() =>
-                    setAppliedFilters((prev) => ({ ...prev, page: Math.max(1, paginationMeta.page - 1) }))
-                  }
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  disabled={paginationMeta.page >= paginationMeta.totalPages}
-                  onClick={() =>
-                    setAppliedFilters((prev) => ({
-                      ...prev,
-                      page: Math.min(paginationMeta.totalPages, paginationMeta.page + 1),
-                    }))
-                  }
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
-                >
-                  Next
-                </button>
-              </div>
-            </div>
+            <InfiniteScrollFooter
+              hasNextPage={hasSellsNextPage}
+              isFetching={isSellsFetching}
+              isFetchingNextPage={isSellsFetchingNextPage}
+              isError={isSellsFetchNextPageError}
+              // cancelRefetch: false — never abort an in-flight refetch to start the next page.
+              onLoadMore={() => fetchSellsNextPage({ cancelRefetch: false })}
+              loadedCount={sellsList.length}
+              total={sellsTotal}
+              scrollRoot={sellsScrollRoot}
+              itemLabel="sales"
+            />
           </div>
         )}
       </div>
@@ -1768,7 +1761,7 @@ const Sells = () => {
                       <label className="block text-xs font-semibold text-slate-700">
                         Customer Mobile / Phone *
                       </label>
-                      {customerLookupStatus === "loading" && (
+                      {isCustomerLookupPending && (
                         <span className="inline-flex items-center gap-1 text-[10px] text-blue-600 font-medium animate-pulse">
                           <Loader2 className="h-3 w-3 animate-spin" /> Searching...
                         </span>
@@ -1785,8 +1778,18 @@ const Sells = () => {
                         const raw = e.target.value;
                         const caret = e.target.selectionStart ?? raw.length;
                         customerNumberCaretDigitsRef.current = raw.slice(0, caret).replace(/\D/g, "").length;
-                        setCustomerNumber(normalizePhoneDigits(raw));
-                        setShowSuggestions(true);
+                        const nextNumber = normalizePhoneDigits(raw);
+                        setCustomerNumber(nextNumber);
+                        if (!selectedSale && nextNumber.trim().length < 2) {
+                          // Too short to look up: clear the previous lookup's result right away.
+                          setCustomerSuggestions([]);
+                          setShowSuggestions(false);
+                          setCustomerLookupStatus("idle");
+                          setFoundCustomerInfo(null);
+                          setCustomerId(null);
+                        } else {
+                          setShowSuggestions(true);
+                        }
                       }}
                       onFocus={() => {
                         if (customerSuggestions.length > 0) setShowSuggestions(true);
@@ -1822,12 +1825,12 @@ const Sells = () => {
                       </div>
                     )}
 
-                    {customerLookupStatus === "found" && (
+                    {customerLookupStatus === "found" && !isCustomerLookupPending && (
                       <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-600">
                         <CheckCircle2 className="h-3.5 w-3.5" /> Customer found: {foundCustomerInfo}
                       </p>
                     )}
-                    {customerLookupStatus === "not_found" && customerNumber.trim().length >= 10 && (
+                    {customerLookupStatus === "not_found" && customerNumber.trim().length >= 10 && !isCustomerLookupPending && (
                       <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-600">
                         <UserCheck className="h-3.5 w-3.5" /> New customer (will be auto-saved)
                       </p>
