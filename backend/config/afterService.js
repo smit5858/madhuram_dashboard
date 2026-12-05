@@ -23,6 +23,7 @@ const SIG = {
   OLE: [{ offset: 0, bytes: [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1] }], // legacy .doc/.xls
   RAR: [{ offset: 0, bytes: [0x52, 0x61, 0x72, 0x21, 0x1a, 0x07] }], // Rar!\x1a\x07 (v4 and v5)
   SEVEN_Z: [{ offset: 0, bytes: [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c] }],
+  EXE: [{ offset: 0, bytes: [0x4d, 0x5a] }], // MZ (Windows PE)
 };
 
 /** category drives the icon/preview behaviour: only "image" and "pdf" may be previewed inline. */
@@ -48,6 +49,10 @@ const ALLOWED_FILE_TYPES = {
   zip: { category: "archive", mime: "application/zip", signatures: SIG.ZIP },
   rar: { category: "archive", mime: "application/vnd.rar", signatures: SIG.RAR },
   "7z": { category: "archive", mime: "application/x-7z-compressed", signatures: SIG.SEVEN_Z },
+  // Applications / installers — stored and served as downloads only, never executed or previewed
+  exe: { category: "application", mime: "application/octet-stream", signatures: SIG.EXE },
+  msi: { category: "application", mime: "application/octet-stream", signatures: SIG.OLE },
+  apk: { category: "application", mime: "application/vnd.android.package-archive", signatures: SIG.ZIP },
 };
 
 const PREVIEWABLE_CATEGORIES = ["image", "pdf"];
@@ -57,7 +62,7 @@ const positiveNumber = (value, fallback) => {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 };
 
-const MAX_FILE_MB = positiveNumber(process.env.AFTER_SERVICE_MAX_FILE_MB, 100);
+const MAX_FILE_MB = positiveNumber(process.env.AFTER_SERVICE_MAX_FILE_MB, 20);
 
 module.exports = {
   ALLOWED_FILE_TYPES,

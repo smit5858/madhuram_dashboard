@@ -3,7 +3,7 @@
  * Only used to reject obviously wrong files before uploading — the backend re-checks extension,
  * size and magic bytes and is the real boundary. Keep both lists in sync when adding a type.
  */
-export type AfterServiceFileCategory = "firmware" | "pdf" | "document" | "image" | "archive" | "other";
+export type AfterServiceFileCategory = "firmware" | "pdf" | "document" | "image" | "archive" | "application" | "other";
 
 export const AFTER_SERVICE_FILE_TYPES: Record<string, AfterServiceFileCategory> = {
   bin: "firmware",
@@ -23,9 +23,12 @@ export const AFTER_SERVICE_FILE_TYPES: Record<string, AfterServiceFileCategory> 
   zip: "archive",
   rar: "archive",
   "7z": "archive",
+  exe: "application",
+  msi: "application",
+  apk: "application",
 };
 
-export const AFTER_SERVICE_MAX_FILE_MB = 100;
+export const AFTER_SERVICE_MAX_FILE_MB = 20;
 export const AFTER_SERVICE_MAX_FILE_BYTES = AFTER_SERVICE_MAX_FILE_MB * 1024 * 1024;
 export const AFTER_SERVICE_MAX_FILES = 20;
 export const AFTER_SERVICE_TITLE_MAX = 200;

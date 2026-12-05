@@ -51,7 +51,7 @@ const FileDropzone = ({ onFiles, disabled }: Props) => {
         Drag files here or <span className="text-[#3d6fe0]">browse</span>
       </p>
       <p className="text-[11px] text-slate-500">
-        bin, hex, ori, mod · pdf, txt, doc(x), xls(x) · jpg, png, webp · zip, rar, 7z — up to {AFTER_SERVICE_MAX_FILE_MB} MB each, {AFTER_SERVICE_MAX_FILES} files max
+        bin, hex, ori, mod · pdf, txt, doc(x), xls(x) · jpg, png, webp · zip, rar, 7z · exe, msi, apk — up to {AFTER_SERVICE_MAX_FILE_MB} MB each, {AFTER_SERVICE_MAX_FILES} files max
       </p>
       <input
         ref={inputRef}
