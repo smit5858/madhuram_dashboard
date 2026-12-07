@@ -1712,7 +1712,7 @@ const Sells = () => {
                   <th className="px-4 py-3.5 whitespace-nowrap">Platform</th>
                   <th className="px-4 py-3.5 whitespace-nowrap">Payment</th>
                   <th className="px-4 py-3.5 whitespace-nowrap">City</th>
-                  <th className="px-4 py-3.5 whitespace-nowrap">From</th>
+                  <th className="px-4 py-3.5 whitespace-nowrap">Created By</th>
                   <th className="px-4 py-3.5 whitespace-nowrap text-right">
                     Selling (₹)
                   </th>
@@ -1800,7 +1800,7 @@ const Sells = () => {
                       )}
                     </td>
                     <td className="px-4 py-3.5 whitespace-nowrap">
-                      {sell.to || <span className="text-slate-300">—</span>}
+                      {sell.creator?.name || <span className="text-slate-300">—</span>}
                     </td>
                     <td className="px-4 py-3.5 text-right font-semibold text-slate-900 whitespace-nowrap">
                       ₹{Number(sell.sellingAmount || 0).toLocaleString("en-IN")}
