@@ -19,6 +19,7 @@ import IncomeViewModal from "./components/IncomeViewModal";
 import IncomeFormModal from "./components/IncomeFormModal";
 import IncomeStatusBadge from "./components/IncomeStatusBadge";
 import ExportDropdown from "@/shared/components/ExportDropdown";
+import TodayFilterButton from "@/shared/components/TodayFilterButton";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -83,20 +84,18 @@ const Income = () => {
     );
   }, [permissions]);
 
-  // Defaults to today's records: the date pickers start on today, and Reset goes back to today.
-  const [today] = useState(getBusinessISODate);
-  const defaultFilterValues: IncomeFilterValues = { search: "", paymentMethod: "", status: "", startDate: today, endDate: today };
+  // No date range by default; the "Today" button narrows the list to today's records.
+  const defaultFilterValues: IncomeFilterValues = { search: "", paymentMethod: "", status: "", startDate: "", endDate: "" };
 
   // Filters are mirrored into the URL query string so they survive leaving the page (e.g. opening
   // a customer's debited account from the list) and coming back with the browser's Back button.
-  // A date param is only written when it differs from today; an empty value means "cleared".
   const [searchParams, setSearchParams] = useSearchParams();
   const [initialFilterValues] = useState<IncomeFilterValues>(() => ({
     search: searchParams.get("search") ?? "",
     paymentMethod: (searchParams.get("paymentMethod") ?? "") as IncomeFilterValues["paymentMethod"],
     status: (searchParams.get("status") ?? "") as IncomeFilterValues["status"],
-    startDate: searchParams.has("startDate") ? searchParams.get("startDate") ?? "" : today,
-    endDate: searchParams.has("endDate") ? searchParams.get("endDate") ?? "" : today,
+    startDate: searchParams.get("startDate") ?? "",
+    endDate: searchParams.get("endDate") ?? "",
   }));
   const [appliedFilters, setAppliedFilters] = useState<IncomeFilters>(() => ({
     search: initialFilterValues.search || undefined,
@@ -112,8 +111,8 @@ const Income = () => {
     if (appliedFilters.search) next.set("search", appliedFilters.search);
     if (appliedFilters.paymentMethod) next.set("paymentMethod", appliedFilters.paymentMethod);
     if (appliedFilters.status) next.set("status", appliedFilters.status);
-    if (appliedFilters.startDate !== today) next.set("startDate", appliedFilters.startDate ?? "");
-    if (appliedFilters.endDate !== today) next.set("endDate", appliedFilters.endDate ?? "");
+    if (appliedFilters.startDate) next.set("startDate", appliedFilters.startDate);
+    if (appliedFilters.endDate) next.set("endDate", appliedFilters.endDate);
     if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [appliedFilters]);
@@ -206,14 +205,22 @@ const Income = () => {
     appliedFilters.search ||
       appliedFilters.paymentMethod ||
       appliedFilters.status ||
-      appliedFilters.startDate !== today ||
-      appliedFilters.endDate !== today
+      appliedFilters.startDate ||
+      appliedFilters.endDate
   );
+  // Business date, not calendar date: an entry made after 6 PM is dated the next business day.
+  const today = getBusinessISODate();
+  const isTodayActive = appliedFilters.startDate === today && appliedFilters.endDate === today;
+
+  const handleToday = () => {
+    filterFormRef.current?.setFieldValue("startDate", today);
+    filterFormRef.current?.setFieldValue("endDate", today);
+  };
 
   const handleReset = () => {
     // Explicit values: the form's initialValues may have come from the URL, not the defaults.
     filterFormRef.current?.resetForm({ values: defaultFilterValues });
-    setAppliedFilters({ startDate: today, endDate: today });
+    setAppliedFilters({});
   };
 
   if (!pagePermission.canRead) {
@@ -264,6 +271,8 @@ const Income = () => {
                 aria-label="To date"
                 className="rounded-full border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700 focus:border-[#3d6fe0] focus:bg-white focus:outline-none"
               />
+
+              <TodayFilterButton active={isTodayActive} onClick={handleToday} />
 
               <Field
                 as="select"

@@ -15,6 +15,7 @@ import { formatPhoneDisplay } from "@/shared/utils/phone";
 import { FEED_BATCH_SIZE } from "@/shared/constants/pagination";
 import { flattenUniqueById, getNextPageParam } from "@/shared/utils/pagination";
 import InfiniteScrollFooter from "@/shared/components/InfiniteScrollFooter";
+import TodayFilterButton from "@/shared/components/TodayFilterButton";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -68,10 +69,8 @@ const Debited = () => {
   }, [permissions]);
 
   const [statusTab, setStatusTab] = useState<"PENDING" | "SETTLED">(initialStatusTab);
-  // Defaults to customers with ledger activity today: the date pickers start on today, and Reset
-  // goes back to today.
-  const [today] = useState(getTodayISODate);
-  const [appliedFilters, setAppliedFilters] = useState<DebtorFilters>({ startDate: today, endDate: today });
+  // No date range by default; the "Today" button narrows to ledger activity today.
+  const [appliedFilters, setAppliedFilters] = useState<DebtorFilters>({});
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingDebtor, setEditingDebtor] = useState<DebtorRow | null>(null);
   const queryFilters = useMemo<DebtorFilters>(() => ({ ...appliedFilters, status: statusTab }), [appliedFilters, statusTab]);
@@ -103,7 +102,9 @@ const Debited = () => {
   // If a later batch fails, the loaded rows stay and the footer offers a retry.
   const initialLoadError = isError && !data;
 
-  const hasActiveFilters = Boolean(appliedFilters.search || appliedFilters.startDate !== today || appliedFilters.endDate !== today);
+  const hasActiveFilters = Boolean(appliedFilters.search || appliedFilters.startDate || appliedFilters.endDate);
+  const today = getTodayISODate();
+  const isTodayActive = appliedFilters.startDate === today && appliedFilters.endDate === today;
 
   if (!pagePermission.canRead) {
     return (
@@ -156,8 +157,8 @@ const Debited = () => {
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <Formik<DebitedFilterValues> initialValues={{ search: "", startDate: today, endDate: today }} onSubmit={() => {}}>
-          {({ resetForm }) => (
+        <Formik<DebitedFilterValues> initialValues={{ search: "", startDate: "", endDate: "" }} onSubmit={() => {}}>
+          {({ resetForm, setFieldValue }) => (
             <Form className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
               <FilterSync setAppliedFilters={setAppliedFilters} />
 
@@ -182,11 +183,19 @@ const Debited = () => {
                 className="rounded-full border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700 focus:border-[#3d6fe0] focus:bg-white focus:outline-none"
               />
 
+              <TodayFilterButton
+                active={isTodayActive}
+                onClick={() => {
+                  setFieldValue("startDate", today);
+                  setFieldValue("endDate", today);
+                }}
+              />
+
               <button
                 type="button"
                 onClick={() => {
                   resetForm();
-                  setAppliedFilters({ startDate: today, endDate: today });
+                  setAppliedFilters({});
                 }}
                 title="Reset filters"
                 className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-xs font-semibold ${

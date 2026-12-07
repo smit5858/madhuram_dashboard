@@ -8,6 +8,7 @@ import { AlertTriangle, Edit2, Eye, Plus, RotateCcw, Search as SearchIcon, Shopp
 import type { RootState } from "@/store/store";
 import leadService, { leadExportFileName, type LeadData, type LeadFilters } from "@/services/lead.service";
 import ExportDropdown from "@/shared/components/ExportDropdown";
+import TodayFilterButton from "@/shared/components/TodayFilterButton";
 import platformService from "@/services/platform.service";
 import userService from "@/services/user.service";
 import { leadFilterSchema, LEAD_STATUSES, type LeadFilterValues } from "@/validation/lead.validation";
@@ -225,6 +226,13 @@ const Leads = () => {
     setAppliedFilters({});
   };
 
+  const today = getTodayISODate();
+  const isTodayActive = appliedFilters.startDate === today && appliedFilters.endDate === today;
+  const handleToday = () => {
+    filterFormRef.current?.setFieldValue("startDate", today);
+    filterFormRef.current?.setFieldValue("endDate", today);
+  };
+
   if (!pagePermission.canRead) {
     return (
       <div className="p-6 bg-white rounded-xl shadow-md">
@@ -367,6 +375,13 @@ const Leads = () => {
               <Field name="startDate" type="date" className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700" />
               <span>to</span>
               <Field name="endDate" type="date" className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700" />
+              <TodayFilterButton
+                active={isTodayActive}
+                onClick={handleToday}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                  isTodayActive ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                }`}
+              />
               <CreatedMonthPicker />
             </div>
           </Form>

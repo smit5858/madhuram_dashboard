@@ -17,6 +17,7 @@ import ExpenseStatusBadge from "./components/ExpenseStatusBadge";
 import ExpenseViewModal from "./components/ExpenseViewModal";
 import ExpenseFormModal from "./components/ExpenseFormModal";
 import ExportDropdown from "@/shared/components/ExportDropdown";
+import TodayFilterButton from "@/shared/components/TodayFilterButton";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -80,11 +81,8 @@ const Expense = () => {
 
   const canViewAll = isAdmin || pagePermission.viewAllRecords;
 
-  // Defaults to today's records: the date pickers start on today, and Reset goes back to today.
-  const [today] = useState(getTodayISODate);
+  // No date range by default; the "Today" button narrows the list to today's records.
   const [appliedFilters, setAppliedFilters] = useState<ExpenseFilters>({
-    startDate: today,
-    endDate: today,
     ...(initialStatus ? { status: initialStatus } : {}),
   });
   const filterFormRef = useRef<FormikProps<ExpenseFilterValues>>(null);
@@ -167,14 +165,21 @@ const Expense = () => {
   });
 
   const hasActiveFilters = Boolean(
-    appliedFilters.search || appliedFilters.status || appliedFilters.startDate !== today || appliedFilters.endDate !== today
+    appliedFilters.search || appliedFilters.status || appliedFilters.startDate || appliedFilters.endDate
   );
+  const today = getTodayISODate();
+  const isTodayActive = appliedFilters.startDate === today && appliedFilters.endDate === today;
+
+  const handleToday = () => {
+    filterFormRef.current?.setFieldValue("startDate", today);
+    filterFormRef.current?.setFieldValue("endDate", today);
+  };
 
   const handleReset = () => {
     // Clears everything, including a status that came from a dashboard link, so the form is
-    // reset to today's dates with no status (not back to its initial values).
-    filterFormRef.current?.resetForm({ values: { search: "", status: "", startDate: today, endDate: today } });
-    setAppliedFilters({ startDate: today, endDate: today });
+    // reset to no dates and no status (not back to its initial values).
+    filterFormRef.current?.resetForm({ values: { search: "", status: "", startDate: "", endDate: "" } });
+    setAppliedFilters({});
   };
 
   if (!pagePermission.canRead) {
@@ -193,7 +198,7 @@ const Expense = () => {
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <Formik
           innerRef={filterFormRef}
-          initialValues={{ search: "", status: initialStatus, startDate: today, endDate: today } as ExpenseFilterValues}
+          initialValues={{ search: "", status: initialStatus, startDate: "", endDate: "" } as ExpenseFilterValues}
           validate={(values) => {
             const result = expenseFilterSchema.safeParse(values);
             return result.success ? {} : { search: result.error.issues[0]?.message };
@@ -226,6 +231,8 @@ const Expense = () => {
                 aria-label="To date"
                 className="rounded-full border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700 focus:border-[#3d6fe0] focus:bg-white focus:outline-none"
               />
+
+              <TodayFilterButton active={isTodayActive} onClick={handleToday} />
 
               <Field
                 as="select"

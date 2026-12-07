@@ -15,7 +15,8 @@ import { DELIVERY_MODE_LABEL, DELIVERY_MODE_BADGE_CLASS, DELIVERY_MODE_OPTIONS }
 import { STOCK_STATUS_LABEL, STOCK_STATUS_BADGE_CLASS } from "../../shared/constants/productStockStatus";
 import { courierFilterSchema, type CourierFilterValues } from "../../validation/courier.validation";
 import { useDebounce } from "../../hook/useDebounce";
-import { formatDisplayDate } from "../../shared/utils/date";
+import { formatDisplayDate, getTodayISODate } from "../../shared/utils/date";
+import TodayFilterButton from "../../shared/components/TodayFilterButton";
 import { formatPhoneDisplay } from "../../shared/utils/phone";
 import { flattenUniqueById, getNextPageParam } from "../../shared/utils/pagination";
 import { DEFAULT_PAGE_SIZE } from "../../shared/constants/pagination";
@@ -642,6 +643,13 @@ const Couriers = () => {
         setAppliedFilters({});
     };
 
+    const today = getTodayISODate();
+    const isTodayActive = appliedFilters.startDate === today && appliedFilters.endDate === today;
+    const handleToday = () => {
+        filterFormRef.current?.setFieldValue("startDate", today);
+        filterFormRef.current?.setFieldValue("endDate", today);
+    };
+
     const handleExport = async (format: "pdf" | "excel") => {
         try {
             const res = await courierService.exportCouriers(format, { ...appliedFilters, direction: "OUT" });
@@ -933,6 +941,8 @@ const Couriers = () => {
                                 aria-label="To date"
                                 className="rounded-full border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700 focus:border-[#3d6fe0] focus:bg-white focus:outline-none"
                             />
+
+                            <TodayFilterButton active={isTodayActive} onClick={handleToday} />
 
                             <Field
                                 as="select"

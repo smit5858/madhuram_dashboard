@@ -11,7 +11,8 @@ import pendingBillService, {
 } from "@/services/pendingBill.service";
 import { pendingBillFilterSchema, type PendingBillFilterValues } from "@/validation/pendingBill.validation";
 import { useDebounce } from "@/hook/useDebounce";
-import { formatDisplayDate } from "@/shared/utils/date";
+import { formatDisplayDate, getTodayISODate } from "@/shared/utils/date";
+import TodayFilterButton from "@/shared/components/TodayFilterButton";
 import { pendingBillAccountPath } from "@/routes/routing";
 import PendingBillFormModal from "./components/PendingBillFormModal";
 import PendingBillAccountPaymentModal from "./components/PendingBillAccountPaymentModal";
@@ -93,6 +94,14 @@ const PendingBill = () => {
   const meta = data?.data?.meta || { page: 1, limit: PAGE_SIZE, total: 0, totalPages: 1 };
 
   const hasActiveFilters = Boolean(appliedFilters.search || appliedFilters.startDate || appliedFilters.endDate);
+
+  const today = getTodayISODate();
+  const isTodayActive = appliedFilters.startDate === today && appliedFilters.endDate === today;
+
+  const handleToday = () => {
+    filterFormRef.current?.setFieldValue("startDate", today);
+    filterFormRef.current?.setFieldValue("endDate", today);
+  };
 
   const handleReset = () => {
     filterFormRef.current?.resetForm();
@@ -182,6 +191,8 @@ const PendingBill = () => {
               type="date"
               className="rounded-full border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700 focus:border-[#3d6fe0] focus:bg-white focus:outline-none"
             />
+
+            <TodayFilterButton active={isTodayActive} onClick={handleToday} />
 
             <button
               type="button"

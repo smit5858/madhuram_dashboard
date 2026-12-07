@@ -9,7 +9,8 @@ import courierService, { type CourierData, type CourierFilters } from "../../ser
 import { useDebounce } from "../../hook/useDebounce";
 import { incomingCourierFilterSchema, type IncomingCourierFilterValues } from "../../validation/courier.validation";
 import { COURIER_STATUSES, STATUS_BADGE_CLASS, STATUS_LABEL } from "../../shared/constants/courierStatus";
-import { formatDisplayDate } from "../../shared/utils/date";
+import { formatDisplayDate, getTodayISODate } from "../../shared/utils/date";
+import TodayFilterButton from "../../shared/components/TodayFilterButton";
 import { formatPhoneDisplay } from "../../shared/utils/phone";
 import FormikInput from "../../shared/components/formik-fields/FormikInput";
 import InfiniteScrollFooter from "../../shared/components/InfiniteScrollFooter";
@@ -119,6 +120,13 @@ const IncomingCourier = () => {
     const handleResetFilters = () => {
         filterFormRef.current?.resetForm();
         setAppliedFilters({});
+    };
+
+    const today = getTodayISODate();
+    const isTodayActive = appliedFilters.startDate === today && appliedFilters.endDate === today;
+    const handleToday = () => {
+        filterFormRef.current?.setFieldValue("startDate", today);
+        filterFormRef.current?.setFieldValue("endDate", today);
     };
 
     // Action-column modal state
@@ -256,6 +264,15 @@ const IncomingCourier = () => {
                                 className="mt-1 h-11.75 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 focus:border-[#3d6fe0] focus:bg-white focus:outline-none"
                             />
                         </div>
+
+                        <TodayFilterButton
+                            active={isTodayActive}
+                            onClick={handleToday}
+                            className={`inline-flex h-11.75 items-center justify-center gap-1.5 rounded-full border px-4 text-xs font-semibold transition ${isTodayActive
+                                ? "border-[#3d6fe0] bg-[#3d6fe0] text-white"
+                                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                                }`}
+                        />
 
                         <button
                             type="button"
