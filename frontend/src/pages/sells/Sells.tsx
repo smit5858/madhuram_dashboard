@@ -2871,6 +2871,14 @@ const Sells = () => {
                     ₹{Number(detail.courierCharge || 0).toLocaleString("en-IN")}
                   </span>
                 </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase font-bold">
+                    Created By
+                  </span>
+                  <span className="font-semibold text-slate-800">
+                    {detail.creator?.name || "—"}
+                  </span>
+                </div>
               </div>
 
               <button
