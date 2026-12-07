@@ -18,6 +18,7 @@ import { formatPhoneDisplay } from "@/shared/utils/phone";
 import LeadStatusBadge from "./components/LeadStatusBadge";
 import LeadViewModal from "./components/LeadViewModal";
 import LeadFormModal from "./components/LeadFormModal";
+import useUnreadHighlight, { UNREAD_ROW_CLASS } from "@/hook/useUnreadHighlight";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -142,6 +143,7 @@ const CreatedMonthPicker = () => {
 
 const Leads = () => {
   const queryClient = useQueryClient();
+  const isUnread = useUnreadHighlight();
   const navigate = useNavigate();
   const { permissions, role, userId } = useSelector((state: RootState) => state.auth);
   const isAdmin = role === "Admin";
@@ -431,7 +433,7 @@ const Leads = () => {
                   const isOwner = lead.createdBy === userId;
                   const canEditRow = pagePermission.canUpdate && (canViewAll || isOwner);
                   return (
-                    <tr key={lead.id} className="hover:bg-gray-50">
+                    <tr key={lead.id} className={isUnread("lead", lead.id) ? UNREAD_ROW_CLASS : "hover:bg-gray-50"}>
                       <td className="px-4 py-3 whitespace-nowrap text-gray-500">#{lead.id}</td>
                       <td className="px-4 py-3 whitespace-nowrap text-gray-800">{lead.platform?.name || "—"}</td>
                       <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">{lead.customerName}</td>

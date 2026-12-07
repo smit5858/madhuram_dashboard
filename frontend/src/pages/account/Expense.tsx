@@ -18,6 +18,7 @@ import ExpenseViewModal from "./components/ExpenseViewModal";
 import ExpenseFormModal from "./components/ExpenseFormModal";
 import ExportDropdown from "@/shared/components/ExportDropdown";
 import TodayFilterButton from "@/shared/components/TodayFilterButton";
+import useUnreadHighlight, { UNREAD_ROW_CLASS } from "@/hook/useUnreadHighlight";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -63,6 +64,7 @@ const FilterSync = ({
 
 const Expense = () => {
   const queryClient = useQueryClient();
+  const isUnread = useUnreadHighlight();
   const { permissions, role } = useSelector((state: RootState) => state.auth);
   const isAdmin = role === "Admin";
   // Lets the Accounts dashboard's "Total Expense" KPI land here pre-filtered (e.g. ?status=APPROVED).
@@ -313,7 +315,7 @@ const Expense = () => {
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {expenseList.map((entry, idx) => (
-                  <tr key={entry.id} className="hover:bg-gray-50">
+                  <tr key={entry.id} className={isUnread("accountEntry", entry.id) ? UNREAD_ROW_CLASS : "hover:bg-gray-50"}>
                     <td className="px-4 py-3 whitespace-nowrap text-gray-500">{idx + 1}</td>
                     <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">{entry.name}</td>
                     <td className="px-4 py-3 text-gray-800 whitespace-nowrap">{entry.product || "—"}</td>

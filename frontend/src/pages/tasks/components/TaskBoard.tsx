@@ -8,6 +8,7 @@ import taskService, { type TaskData, type TaskFilters } from "@/services/task.se
 import { TASK_STATUSES, TASK_STATUS_BADGE_CLASS, TASK_STATUS_LABEL, type TaskStatus } from "@/shared/constants/taskStatus";
 import { TASK_TYPE_LABEL } from "@/shared/constants/taskType";
 import { formatDateTime } from "@/shared/utils/date";
+import useUnreadHighlight from "@/hook/useUnreadHighlight";
 import TaskPriorityBadge from "./TaskPriorityBadge";
 
 interface ApiErrorLike {
@@ -27,6 +28,7 @@ interface TaskBoardProps {
 
 const TaskBoard = ({ filters, onOpenTask }: TaskBoardProps) => {
   const queryClient = useQueryClient();
+  const isUnread = useUnreadHighlight();
   const { role, userId } = useSelector((state: RootState) => state.auth);
   const isAdmin = role === "Admin";
 
@@ -179,7 +181,11 @@ const TaskBoard = ({ filters, onOpenTask }: TaskBoardProps) => {
                           if (!justDragged.current) onOpenTask(task.id);
                         }}
                         title={movable ? "Drag to another column to change status" : "You can't change the status of this task"}
-                        className={`relative rounded-lg border border-slate-200 bg-white p-3 shadow-sm transition hover:border-slate-300 ${
+                        className={`relative rounded-lg border p-3 shadow-sm transition ${
+                          isUnread("task", task.id)
+                            ? "border-blue-400 bg-blue-50/70 hover:border-blue-500"
+                            : "border-slate-200 bg-white hover:border-slate-300"
+                        } ${
                           movable && !isSaving ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
                         } ${dragTaskId === task.id ? "opacity-40" : ""}`}
                       >

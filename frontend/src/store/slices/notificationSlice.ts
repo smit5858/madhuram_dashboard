@@ -4,12 +4,23 @@ import type { NotificationData } from "../../services/notification.service";
 interface NotificationState {
   items: NotificationData[];
   unreadCount: number;
+  /**
+   * Entries whose notifications were still unread when the user opened their module (keys from
+   * `highlightKey`), so the page can highlight them. Scoped to the sidebar route they were read
+   * on; cleared once the user leaves that route (see useNotifications).
+   */
+  highlight: { route: string | null; keys: string[] };
 }
 
 const initialState: NotificationState = {
   items: [],
   unreadCount: 0,
+  highlight: { route: null, keys: [] },
 };
+
+/** Key identifying one highlighted entry, e.g. "sale:12". */
+export const highlightKey = (referenceType: string, referenceId: number | string) =>
+  `${referenceType}:${referenceId}`;
 
 const notificationSlice = createSlice({
   name: "notifications",
@@ -41,6 +52,20 @@ const notificationSlice = createSlice({
       }
     },
 
+    /** Highlight entries read on `route`; a different route replaces the previous highlights. */
+    addHighlights: (state, action: PayloadAction<{ route: string; keys: string[] }>) => {
+      const { route, keys } = action.payload;
+      if (state.highlight.route !== route) {
+        state.highlight = { route, keys: Array.from(new Set(keys)) };
+        return;
+      }
+      state.highlight.keys = Array.from(new Set([...state.highlight.keys, ...keys]));
+    },
+
+    clearHighlights: (state) => {
+      state.highlight = { route: null, keys: [] };
+    },
+
     /** Mark all notifications as read */
     markAllAsRead: (state) => {
       state.items.forEach((n) => {
@@ -51,7 +76,13 @@ const notificationSlice = createSlice({
   },
 });
 
-export const { setNotifications, addNotification, markAsRead, markAllAsRead } =
-  notificationSlice.actions;
+export const {
+  setNotifications,
+  addNotification,
+  markAsRead,
+  markAllAsRead,
+  addHighlights,
+  clearHighlights,
+} = notificationSlice.actions;
 
 export default notificationSlice.reducer;

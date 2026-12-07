@@ -12,6 +12,7 @@ import PendingBillViewModal from "./components/PendingBillViewModal";
 import PendingBillFormModal from "./components/PendingBillFormModal";
 import PendingBillPaymentFormModal from "./components/PendingBillPaymentFormModal";
 import PendingBillAccountPaymentModal from "./components/PendingBillAccountPaymentModal";
+import useUnreadHighlight, { UNREAD_ROW_CLASS } from "@/hook/useUnreadHighlight";
 
 interface ApiErrorLike {
   response?: { status?: number; data?: { message?: string } };
@@ -42,6 +43,7 @@ const PendingBillAccount = () => {
   const { accountKey = "" } = useParams<{ accountKey: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const isUnread = useUnreadHighlight();
   const { permissions, role } = useSelector((state: RootState) => state.auth);
   const isAdmin = role === "Admin";
 
@@ -213,7 +215,7 @@ const PendingBillAccount = () => {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {bills.map((bill) => (
-                <tr key={bill.id} className="hover:bg-slate-50/70 transition-colors">
+                <tr key={bill.id} className={`transition-colors ${isUnread("pendingBill", bill.id) ? UNREAD_ROW_CLASS : "hover:bg-slate-50/70"}`}>
                   <td className="px-4 py-3.5 whitespace-nowrap">{formatDisplayDate(bill.billDate)}</td>
                   <td className="px-4 py-3.5 font-medium text-slate-800">{bill.name}</td>
                   <td className="px-4 py-3.5 whitespace-nowrap">{bill.billNumber || "—"}</td>
@@ -311,7 +313,7 @@ const PendingBillAccount = () => {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {transactions.map((t, index) => (
-                  <tr key={t.id} className="hover:bg-slate-50/70 transition-colors">
+                  <tr key={t.id} className={`transition-colors ${isUnread("pendingBill", t.billId) ? UNREAD_ROW_CLASS : "hover:bg-slate-50/70"}`}>
                     <td className="px-4 py-3.5 font-mono text-slate-400">{index + 1}</td>
                     <td className="px-4 py-3.5 whitespace-nowrap">{formatDisplayDate(t.date)}</td>
                     <td className="px-4 py-3.5 whitespace-nowrap font-semibold">{t.type === "BILL" ? "Bill" : "Payment"}</td>

@@ -17,6 +17,7 @@ import TaskPriorityBadge from "./components/TaskPriorityBadge";
 import TaskFormModal from "./components/TaskFormModal";
 import TaskViewModal from "./components/TaskViewModal";
 import TaskBoard from "./components/TaskBoard";
+import useUnreadHighlight, { UNREAD_ROW_CLASS } from "@/hook/useUnreadHighlight";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -54,6 +55,7 @@ const FilterSync = ({ setAppliedFilters }: { setAppliedFilters: React.Dispatch<R
 
 const Tasks = () => {
   useDocumentTitle("Tasks");
+  const isUnread = useUnreadHighlight();
   const { permissions, userId } = useSelector((state: RootState) => state.auth);
 
   const pagePermission = useMemo(() => {
@@ -222,7 +224,7 @@ const Tasks = () => {
                   const activeAssignees = (task.assignees || []).filter((a) => !a.removedAt);
                   const isMine = task.createdBy === userId || activeAssignees.some((a) => a.userId === userId);
                   return (
-                    <tr key={task.id} className="cursor-pointer hover:bg-gray-50" onClick={() => setViewTaskId(task.id)}>
+                    <tr key={task.id} className={`cursor-pointer ${isUnread("task", task.id) ? UNREAD_ROW_CLASS : "hover:bg-gray-50"}`} onClick={() => setViewTaskId(task.id)}>
                       <td className="px-4 py-3">
                         <span className="font-medium text-blue-700">{task.title}</span>
                         {isMine && <span className="ml-2 rounded-full bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600">Mine</span>}

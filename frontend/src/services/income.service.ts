@@ -43,6 +43,9 @@ export interface IncomeEntryData {
      *  "Done"), attached server-side for sale-linked entries — drives the Income list's "Courier"
      *  column. Null for a manual (non-sale) income entry, or one whose sale has no courier yet. */
     courierStatus?: CourierStatus | null;
+    /** Read-only: the record this entry was synced from, e.g. "sale" + the sale's id. */
+    referenceType?: string | null;
+    referenceId?: number | null;
     status?: IncomeStatus;
     creator?: { id: number; name: string } | null;
     createdAt?: string;

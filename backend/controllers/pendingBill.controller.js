@@ -156,6 +156,8 @@ const summarizeAccount = (accountKey, bills) => {
     accountKey,
     name: accountNameFor(bills[0]),
     billCount: live.length,
+    // Every bill id (history included) so the list can highlight an account with an unread bill notification.
+    billIds: bills.map((b) => b.id),
     totalBilled: sumOf(live, (b) => b.amount),
     totalPaid: sumOf(live, (b) => b.paidAmount),
     outstanding,

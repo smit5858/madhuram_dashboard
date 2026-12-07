@@ -6,6 +6,7 @@ import toast from "react-hot-toast";
 import { Plus, RotateCcw, Trash2, Eye, Edit2, AlertTriangle, CheckCircle2, XCircle, Package, PackagePlus, IndianRupee, ShoppingBag, Search as SearchIcon, Download, ChevronDown, UserCheck, Loader2, Share2 } from "lucide-react";
 import { Formik, Form, Field, useFormikContext } from "formik";
 import { useDebounce } from "@/hook/useDebounce";
+import useUnreadHighlight, { UNREAD_ROW_CLASS } from "@/hook/useUnreadHighlight";
 import { type RootState } from "../../store/store";
 import saleService, {
   type SaleData,
@@ -149,6 +150,7 @@ const FilterSync = ({
 
 const Sells = () => {
   const queryClient = useQueryClient();
+  const isUnread = useUnreadHighlight();
   const navigate = useNavigate();
   const auth = useSelector((state: RootState) => state.auth);
   const { permissions } = auth;
@@ -1729,7 +1731,7 @@ const Sells = () => {
                 {sellsList.map((sell, index) => (
                   <tr
                     key={sell.id}
-                    className="hover:bg-slate-50/70 transition-colors"
+                    className={`transition-colors ${isUnread("sale", sell.id) ? UNREAD_ROW_CLASS : "hover:bg-slate-50/70"}`}
                   >
                     <td className="px-4 py-3.5 font-mono text-slate-400">
                       {index + 1}

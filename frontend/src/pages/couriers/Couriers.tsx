@@ -15,6 +15,7 @@ import { DELIVERY_MODE_LABEL, DELIVERY_MODE_BADGE_CLASS, DELIVERY_MODE_OPTIONS }
 import { STOCK_STATUS_LABEL, STOCK_STATUS_BADGE_CLASS } from "../../shared/constants/productStockStatus";
 import { courierFilterSchema, type CourierFilterValues } from "../../validation/courier.validation";
 import { useDebounce } from "../../hook/useDebounce";
+import useUnreadHighlight, { UNREAD_ROW_CLASS } from "../../hook/useUnreadHighlight";
 import { formatDisplayDate, getTodayISODate } from "../../shared/utils/date";
 import TodayFilterButton from "../../shared/components/TodayFilterButton";
 import { formatPhoneDisplay } from "../../shared/utils/phone";
@@ -175,6 +176,10 @@ const CourierTable = ({
     // sentinel observes against this box.
     const [scrollRoot, setScrollRoot] = useState<HTMLDivElement | null>(null);
 
+    // Couriers had an unread notification either directly ("courier") or via their sale ("sale").
+    const isUnread = useUnreadHighlight();
+    const isUnreadCourier = (courier: CourierData) => isUnread("courier", courier.id) || isUnread("sale", courier.saleId);
+
     // Only needed to resolve a courier's tracking link (matched by company name) — same lookup
     // and queryKey CourierViewModal already uses, so react-query dedupes it to one request.
     const { data: companiesResponse } = useQuery({
@@ -207,6 +212,7 @@ const CourierTable = ({
                 key={courier.id}
                 className={`transition-colors ${isHighlighted
                     ? "bg-emerald-50 hover:bg-emerald-100/70 border-l-4 border-emerald-500"
+                    : isUnreadCourier(courier) ? UNREAD_ROW_CLASS
                     : isSubRow ? "bg-slate-50/50 hover:bg-slate-100/60" : "hover:bg-slate-50/60"
                     }`}
             >
@@ -373,6 +379,7 @@ const CourierTable = ({
                     onClick={() => toggleExpanded(group.key)}
                     className={`cursor-pointer transition-colors ${isHighlighted
                         ? "bg-emerald-50 hover:bg-emerald-100/70 border-l-4 border-emerald-500"
+                        : group.items.some(isUnreadCourier) ? UNREAD_ROW_CLASS
                         : "hover:bg-slate-50/60"
                         }`}
                 >

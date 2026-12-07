@@ -2,7 +2,14 @@ import { useEffect, useMemo, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useLocation } from "react-router-dom";
 import type { RootState } from "@/store/store";
-import { addNotification, markAsRead, setNotifications } from "@/store/slices/notificationSlice";
+import {
+  addHighlights,
+  addNotification,
+  clearHighlights,
+  highlightKey,
+  markAsRead,
+  setNotifications,
+} from "@/store/slices/notificationSlice";
 import notificationService, { type NotificationData } from "@/services/notification.service";
 import { useSocket } from "@/socket/SocketProvider";
 import { NOTIFICATION_EVENTS, type NotificationEventPayload } from "@/socket/events";
@@ -76,8 +83,26 @@ const useNotifications = (hasRouteAccess: (path: string) => boolean) => {
   // Opening a route clears its badge: mark every unread notification counted on it as read.
   // Also re-runs when a live notification for the route the user is already on arrives.
   const currentRoute = getSidebarRouteForLocation(location.pathname, location.search);
+
+  // Leaving the highlighted route (its own sub-pages, e.g. a Pending Bill account, still count)
+  // drops its highlights, so they never outlive the visit that marked them read. Declared before
+  // the effect below so a route change clears the old route before the new one's are added.
+  const highlightRoute = useSelector((state: RootState) => state.notifications.highlight.route);
   useEffect(() => {
-    (unreadByRoute[currentRoute] ?? []).forEach((n) => {
+    if (highlightRoute && currentRoute !== highlightRoute && !currentRoute.startsWith(`${highlightRoute}/`)) {
+      dispatch(clearHighlights());
+    }
+  }, [currentRoute, highlightRoute, dispatch]);
+
+  // The entries those notifications point to stay highlighted on the page until the user leaves it.
+  useEffect(() => {
+    const unread = unreadByRoute[currentRoute] ?? [];
+    const keys = unread
+      .filter((n) => n.referenceType && n.referenceId != null)
+      .map((n) => highlightKey(n.referenceType as string, n.referenceId as number));
+    if (keys.length) dispatch(addHighlights({ route: currentRoute, keys }));
+
+    unread.forEach((n) => {
       dispatch(markAsRead(n.id));
       notificationService.markRead(n.id).catch((err: unknown) => {
         console.error("Failed to mark notification as read:", err);

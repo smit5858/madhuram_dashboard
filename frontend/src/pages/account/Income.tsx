@@ -20,6 +20,7 @@ import IncomeFormModal from "./components/IncomeFormModal";
 import IncomeStatusBadge from "./components/IncomeStatusBadge";
 import ExportDropdown from "@/shared/components/ExportDropdown";
 import TodayFilterButton from "@/shared/components/TodayFilterButton";
+import useUnreadHighlight, { UNREAD_ROW_CLASS } from "@/hook/useUnreadHighlight";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -65,6 +66,7 @@ const FilterSync = ({
 
 const Income = () => {
   const queryClient = useQueryClient();
+  const isUnread = useUnreadHighlight();
   const { permissions, role, allowedRoutes } = useSelector((state: RootState) => state.auth);
   const isAdmin = role === "Admin";
   // Customer Ledger is guarded by read on /sells OR /account/debited (see appRouting.tsx), so
@@ -363,7 +365,14 @@ const Income = () => {
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {incomeList.map((entry, idx) => (
-                  <tr key={entry.id} className="hover:bg-gray-50">
+                  <tr
+                    key={entry.id}
+                    className={
+                      entry.referenceType && isUnread(entry.referenceType, entry.referenceId)
+                        ? UNREAD_ROW_CLASS
+                        : "hover:bg-gray-50"
+                    }
+                  >
                     <td className="px-4 py-3 whitespace-nowrap text-gray-500">{idx + 1}</td>
                     <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">
                       {canOpenLedger && entry.hasDebitedAccount && entry.customerId ? (

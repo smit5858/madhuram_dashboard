@@ -96,6 +96,7 @@ export interface PendingBillAccountSummary {
     accountKey: string;
     name: string;
     billCount: number;
+    billIds?: number[];
     totalBilled: number;
     totalPaid: number;
     outstanding: number;

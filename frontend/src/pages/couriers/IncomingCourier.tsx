@@ -7,6 +7,7 @@ import { CheckCircle2, Eye, PackageCheck, Pencil, Plus, RefreshCw, RotateCcw, Tr
 import { type RootState } from "../../store/store";
 import courierService, { type CourierData, type CourierFilters } from "../../services/courier.service";
 import { useDebounce } from "../../hook/useDebounce";
+import useUnreadHighlight, { UNREAD_ROW_CLASS } from "../../hook/useUnreadHighlight";
 import { incomingCourierFilterSchema, type IncomingCourierFilterValues } from "../../validation/courier.validation";
 import { COURIER_STATUSES, STATUS_BADGE_CLASS, STATUS_LABEL } from "../../shared/constants/courierStatus";
 import { formatDisplayDate, getTodayISODate } from "../../shared/utils/date";
@@ -62,6 +63,7 @@ const IncomingFilterSync = ({ onFiltersChange }: { onFiltersChange: (filters: In
  *  and is blocked from repeating once `linkedCourierId` is set. */
 const IncomingCourier = () => {
     const queryClient = useQueryClient();
+    const isUnread = useUnreadHighlight();
     const { permissions } = useSelector((state: RootState) => state.auth);
 
     const pagePermission = useMemo(() => {
@@ -368,7 +370,7 @@ const IncomingCourier = () => {
                                         const status = courier.status || "PENDING";
                                         const alreadyConverted = !!courier.linkedCourierId;
                                         return (
-                                            <tr key={courier.id} className="transition-colors hover:bg-slate-50/60">
+                                            <tr key={courier.id} className={`transition-colors ${isUnread("courier", courier.id) ? UNREAD_ROW_CLASS : "hover:bg-slate-50/60"}`}>
                                                 <td className="px-4 py-3 font-mono text-xs text-slate-400">
                                                     {index + 1}
                                                 </td>
