@@ -54,6 +54,7 @@ export const ALL_SIDEBAR_ITEMS: SidebarItem[] = [
     { path: "/customers", name: "Customers" },
     { path: "/leads",     name: "Leads"     },
     { path: "/after-services", name: "After Services" },
+    { path: "/complaints", name: "Complaints" },
     {
         path: "/tasks",
         name: "Tasks",

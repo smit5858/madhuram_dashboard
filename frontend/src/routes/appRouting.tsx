@@ -33,6 +33,7 @@ const Timesheets = lazy(() => import('../pages/timesheets/Timesheets'));
 const AfterServices = lazy(() => import('../pages/afterServices/AfterServices'));
 const AfterServiceForm = lazy(() => import('../pages/afterServices/AfterServiceForm'));
 const AfterServiceDetail = lazy(() => import('../pages/afterServices/AfterServiceDetail'));
+const Complaints = lazy(() => import('../pages/complaints/Complaints'));
 const Forbidden = lazy(() => import('../pages/error/Forbidden'));
 const LoadingFallback = lazy(() => import('../pages/loadingfallback/LoadingFallback'));
 
@@ -366,6 +367,20 @@ const routesConfig = [
               <Suspense fallback={<LoadingFallback />}>
                 <MainLayout>
                   <Timesheets />
+                </MainLayout>
+              </Suspense>
+            </PermissionGuard>
+          </AuthGuard>
+        )
+      },
+      {
+        path: Routing.Complaints,
+        element: (
+          <AuthGuard>
+            <PermissionGuard requiredPath="/complaints">
+              <Suspense fallback={<LoadingFallback />}>
+                <MainLayout>
+                  <Complaints />
                 </MainLayout>
               </Suspense>
             </PermissionGuard>

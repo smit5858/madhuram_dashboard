@@ -11,7 +11,7 @@ const Notification = sequelize.define(
     },
     // Which module should receive this notification
     recipientModule: {
-      type: DataTypes.ENUM("couriers", "account", "admin", "all", "leads", "tasks"),
+      type: DataTypes.ENUM("couriers", "account", "admin", "all", "leads", "tasks", "complaints"),
       allowNull: false,
     },
     // Set for a personal notification targeted at one specific user (e.g. the
@@ -63,7 +63,11 @@ const Notification = sequelize.define(
         // assignee, and when a task's status changes (sent to the creator + remaining active
         // assignees, excluding whoever made the change).
         "TASK_ASSIGNED",
-        "TASK_STATUS_CHANGED"
+        "TASK_STATUS_CHANGED",
+        // Complaints (complaint.controller.js) — COMPLAINT_ASSIGNED goes to the allocated
+        // employee; COMPLAINT_STATUS_CHANGED to the creator (and Admin when resolved).
+        "COMPLAINT_ASSIGNED",
+        "COMPLAINT_STATUS_CHANGED"
       ),
       allowNull: false,
     },

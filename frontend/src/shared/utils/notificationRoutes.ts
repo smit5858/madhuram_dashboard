@@ -46,6 +46,9 @@ const getCandidateRoutes = (n: NotificationData): string[] => {
     case "TASK_ASSIGNED":
     case "TASK_STATUS_CHANGED":
       return ["/tasks"];
+    case "COMPLAINT_ASSIGNED":
+    case "COMPLAINT_STATUS_CHANGED":
+      return ["/complaints"];
     default:
       return [];
   }

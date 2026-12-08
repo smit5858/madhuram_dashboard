@@ -39,6 +39,7 @@ import {
     Clock,
     AppWindow,
     Wrench,
+    Headset,
     type LucideIcon,
 } from "lucide-react";
 
@@ -59,6 +60,7 @@ const ROUTE_ICON_MAP: Record<string, LucideIcon> = {
     "/customers": Contact,
     "/leads": UserSquare2,
     "/after-services": Wrench,
+    "/complaints": Headset,
     "/users": Users,
     "/account": UserCircle2,
     "/account/income": Banknote,

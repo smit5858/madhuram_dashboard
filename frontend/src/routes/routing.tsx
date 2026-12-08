@@ -28,6 +28,7 @@ export const Routing = {
     AfterServiceNew: `/after-services/new`,
     AfterServiceDetail: `/after-services/:id`,
     AfterServiceEdit: `/after-services/:id/edit`,
+    Complaints: `/complaints`,
     Forbidden: `/forbidden`
 };
 
@@ -58,6 +59,7 @@ export const RouteTitles: Record<string, string> = {
     [Routing.Timesheets]: "Timesheet",
     [Routing.AfterServices]: "After Services",
     [Routing.AfterServiceNew]: "New After Service",
+    [Routing.Complaints]: "Complaints",
     [Routing.Forbidden]: "Forbidden",
 };
 /** URLs of one After Service's admin detail / edit pages. */

@@ -47,6 +47,7 @@ const projects = require("./routes/project.routes");
 const tasks = require("./routes/task.routes");
 const timesheets = require("./routes/timesheet.routes");
 const afterServices = require("./routes/afterService.routes");
+const complaints = require("./routes/complaint.routes");
 
 app.get("/", (req, res) => res.send("API running"));
 app.use("/auth", auth);
@@ -76,6 +77,7 @@ app.use("/projects", projects);
 app.use("/tasks", tasks);
 app.use("/timesheets", timesheets);
 app.use("/after-services", afterServices);
+app.use("/complaints", complaints);
 
 
 const PORT = process.env.PORT || 3000;
@@ -151,6 +153,7 @@ const ensureAllRoutesAndPermissions = async () => {
       { name: "Tasks", path: "/tasks", module: "Tasks" },
       { name: "Timesheet", path: "/timesheets", module: "Tasks" },
       { name: "After Services", path: "/after-services" },
+      { name: "Complaints", path: "/complaints" },
     ];
 
     for (const rDef of SYSTEM_ROUTES) {
@@ -344,6 +347,56 @@ const grantInitialLeadsAccess = async () => {
   }
 };
 
+// Complaints used to carry a single assignee in complaints.assignedTo; they now support several
+// (complaint_assignees). One-time copy of the old value into the new table for any complaint that
+// has no assignee rows yet — idempotent, a no-op once every complaint has been copied.
+const backfillComplaintAssignees = async () => {
+  try {
+    await sequelize.query(
+      "INSERT INTO complaint_assignees (complaintId, userId, createdAt, updatedAt) " +
+        "SELECT c.id, c.assignedTo, NOW(), NOW() FROM complaints c " +
+        "WHERE c.assignedTo IS NOT NULL AND NOT EXISTS (SELECT 1 FROM complaint_assignees ca WHERE ca.complaintId = c.id)"
+    );
+  } catch (e) {
+    console.warn("Could not backfill complaint assignees:", e.message);
+  }
+};
+
+// Complaints ships with default access for every non-Admin user — any employee may log a
+// complaint or be allocated one (e.g. Krina for installations), and must be able to see it to
+// work it. canDelete false (Admin-only, enforced in the controller), viewAllRecords false (each
+// user sees complaints they logged or that are allocated to them — see
+// complaint.controller.js#buildScopeWhere). findOrCreate keeps this additive/idempotent, same as
+// grantInitialTasksAccess below; an Admin can change access freely in Route Setting afterwards.
+const grantInitialComplaintsAccess = async () => {
+  try {
+    const { Op } = require("sequelize");
+    const { User } = require("./models");
+
+    const route = await Route.findOne({ where: { path: "/complaints" } });
+    if (!route) return;
+
+    const nonAdminRoles = await Role.findAll({ where: { name: { [Op.ne]: "Admin" } } });
+    const users = await User.findAll({ where: { roleId: { [Op.in]: nonAdminRoles.map((r) => r.id) } } });
+    for (const user of users) {
+      await UserPermission.findOrCreate({
+        where: { userId: user.id, routeId: route.id },
+        defaults: {
+          userId: user.id,
+          routeId: route.id,
+          canRead: true,
+          canCreate: true,
+          canUpdate: true,
+          canDelete: false,
+          viewAllRecords: false,
+        },
+      });
+    }
+  } catch (e) {
+    console.warn("Could not grant initial Complaints access:", e.message);
+  }
+};
+
 // Tasks ships with default access for every non-Admin role — any employee should be able to
 // create/view Employee→Employee tasks on day one, unlike Leads/Pending Bill which are
 // restricted to a specific role. canDelete is left false (there is no task-delete endpoint —
@@ -496,6 +549,21 @@ const ensureLeadProductIdNullable = async () => {
   const columns = await queryInterface.describeTable("leads");
   if (columns.productId && columns.productId.allowNull === false) {
     await queryInterface.changeColumn("leads", "productId", { type: DataTypes.INTEGER, allowNull: true });
+  }
+};
+
+// Same sync({alter:true}) limitation — complaints.assignedTo became optional once a complaint
+// could be allocated to several employees (complaint_assignees). Idempotent.
+const ensureComplaintAssignedToNullable = async () => {
+  const { DataTypes } = require("sequelize");
+  const queryInterface = sequelize.getQueryInterface();
+  const tables = await queryInterface.showAllTables();
+  const tableNames = tables.map((table) => (typeof table === "string" ? table : table.tableName));
+  if (!tableNames.includes("complaints")) return;
+
+  const columns = await queryInterface.describeTable("complaints");
+  if (columns.assignedTo && columns.assignedTo.allowNull === false) {
+    await queryInterface.changeColumn("complaints", "assignedTo", { type: DataTypes.INTEGER, allowNull: true });
   }
 };
 
@@ -823,6 +891,9 @@ sequelize
     return ensureLeadProductIdNullable();
   })
   .then(() => {
+    return ensureComplaintAssignedToNullable();
+  })
+  .then(() => {
     return ensureTimesheetEntryFieldsNullable();
   })
   .then(() => {
@@ -865,6 +936,8 @@ sequelize
     await grantInitialLeadsAccess();
     await grantInitialTasksAccess();
     await grantInitialTimesheetAccess();
+    await grantInitialComplaintsAccess();
+    await backfillComplaintAssignees();
     await ensureOtherProductSeeded();
     // Moves photos from the old file-based storage (uploads/products) into product_images.
     await require("./services/productImage.service").migrateLegacyProductImageFiles();

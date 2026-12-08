@@ -33,6 +33,7 @@ const MODULE_ROUTES = {
   users: ["/users", "/setting/route-setting", "/setting/role-management"],
   settings: ["/settings/platforms", "/setting/route-setting", "/setting/role-management"],
   afterServices: ["/after-services"],
+  complaints: ["/complaints"],
 };
 
 const MODULES = Object.keys(MODULE_ROUTES);
@@ -56,6 +57,7 @@ const EVENT_MODULE = {
   "users:changed": "users",
   "settings:changed": "settings",
   "afterServices:changed": "afterServices",
+  "complaints:changed": "complaints",
 };
 
 const EVENTS = Object.freeze(

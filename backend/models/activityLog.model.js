@@ -1,7 +1,7 @@
 const { DataTypes } = require("sequelize");
 const sequelize = require("../config/db");
 
-// Generic, append-only audit trail for Tasks, Projects and Timesheet entries — polymorphic (entityType/entityId)
+// Generic, append-only audit trail for Tasks, Projects, Timesheet entries and Complaints — polymorphic (entityType/entityId)
 // rather than one table per entity, same convention as StockMovement's referenceType/
 // referenceId. Every mutating action in task.controller.js/project.controller.js writes one row
 // here inside the same transaction as the underlying change (see services/activityLog.service.js)
@@ -16,7 +16,7 @@ const ActivityLog = sequelize.define(
       autoIncrement: true,
     },
     entityType: {
-      type: DataTypes.ENUM("TASK", "PROJECT", "TIMESHEET"),
+      type: DataTypes.ENUM("TASK", "PROJECT", "TIMESHEET", "COMPLAINT"),
       allowNull: false,
     },
     entityId: {
@@ -48,7 +48,11 @@ const ActivityLog = sequelize.define(
         "NOTE_UPDATED",
         "TIMESHEET_ADDED",
         "TIMESHEET_UPDATED",
-        "TIMESHEET_DELETED"
+        "TIMESHEET_DELETED",
+        // Complaints (complaint.controller.js) — status changes reuse STATUS_CHANGED.
+        "COMPLAINT_CREATED",
+        "COMPLAINT_UPDATED",
+        "COMPLAINT_REASSIGNED"
       ),
       allowNull: false,
     },

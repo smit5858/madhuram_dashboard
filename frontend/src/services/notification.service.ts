@@ -2,7 +2,7 @@ import httpService from "./http-service";
 
 export interface NotificationData {
   id: number;
-  recipientModule: "couriers" | "account" | "admin" | "all" | "leads" | "tasks";
+  recipientModule: "couriers" | "account" | "admin" | "all" | "leads" | "tasks" | "complaints";
   recipientUserId?: number | null;
   type:
     | "NEW_SALE"
@@ -25,7 +25,9 @@ export interface NotificationData {
     | "LEAD_APPROVED"
     | "LEAD_REJECTED"
     | "TASK_ASSIGNED"
-    | "TASK_STATUS_CHANGED";
+    | "TASK_STATUS_CHANGED"
+    | "COMPLAINT_ASSIGNED"
+    | "COMPLAINT_STATUS_CHANGED";
   title: string;
   message?: string;
   referenceType?: string;

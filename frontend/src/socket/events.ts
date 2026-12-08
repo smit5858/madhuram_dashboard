@@ -22,6 +22,7 @@ export const DATA_EVENTS = [
   "users:changed",
   "settings:changed",
   "afterServices:changed",
+  "complaints:changed",
 ] as const;
 
 export type DataEvent = (typeof DATA_EVENTS)[number];
@@ -69,6 +70,8 @@ export const NOTIFICATION_EVENTS = [
   "lead_rejected",
   "task_assigned",
   "task_status_changed",
+  "complaint_assigned",
+  "complaint_status_changed",
 ] as const;
 
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];

@@ -38,6 +38,8 @@ const AfterService = require("./afterService.model");
 const AfterServiceFile = require("./afterServiceFile.model");
 const SaleCancellationLog = require("./saleCancellationLog.model");
 const SerialHistory = require("./serialHistory.model");
+const Complaint = require("./complaint.model");
+const ComplaintAssignee = require("./complaintAssignee.model");
 
 // Role associations
 Role.hasMany(User, { foreignKey: "roleId" });
@@ -284,6 +286,20 @@ User.hasMany(ActivityLog, { foreignKey: "actorId" });
 ActivityLog.belongsTo(User, { foreignKey: "actorId", as: "actor" });
 ActivityLog.belongsTo(User, { foreignKey: "subjectUserId", as: "subject" });
 
+// Complaints — logged by one employee (creator), allocated to one or more (ComplaintAssignee), optionally
+// linked to a Customer/Product; closed (final sign-off) by an Admin. See complaint.model.js.
+User.hasMany(Complaint, { foreignKey: "createdBy" });
+Complaint.belongsTo(User, { foreignKey: "createdBy", as: "creator" });
+Complaint.hasMany(ComplaintAssignee, { foreignKey: "complaintId", as: "assigneeLinks", onDelete: "CASCADE" });
+ComplaintAssignee.belongsTo(Complaint, { foreignKey: "complaintId" });
+ComplaintAssignee.belongsTo(User, { foreignKey: "userId", as: "user" });
+User.hasMany(ComplaintAssignee, { foreignKey: "userId" });
+Complaint.belongsTo(User, { foreignKey: "closedBy", as: "closer" });
+Customer.hasMany(Complaint, { foreignKey: "customerId" });
+Complaint.belongsTo(Customer, { foreignKey: "customerId", as: "customer" });
+Product.hasMany(Complaint, { foreignKey: "productId" });
+Complaint.belongsTo(Product, { foreignKey: "productId", as: "product" });
+
 // After Services — reusable WhatsApp messages with files (see afterService.model.js).
 User.hasMany(AfterService, { foreignKey: "createdBy" });
 AfterService.belongsTo(User, { foreignKey: "createdBy", as: "creator" });
@@ -345,4 +361,6 @@ module.exports = {
   AfterServiceFile,
   SaleCancellationLog,
   SerialHistory,
+  Complaint,
+  ComplaintAssignee,
 };

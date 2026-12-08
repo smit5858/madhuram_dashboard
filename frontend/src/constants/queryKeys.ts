@@ -57,6 +57,7 @@ export const QUERY_KEY_GROUPS = {
   users: ["users", "user-roles", "roles", "role-assign-users", "route-setting-users", "route-setting-permissions"],
   settings: ["platforms", "platforms-picker", "roles", "user-roles", "route-setting-permissions"],
   afterServices: ["after-services", "after-service"],
+  complaints: ["complaints", "complaint-stats", "complaint-detail", "complaint-assignees", "complaint-customer-lookup", "complaint-product-lookup"],
 } as const;
 
 /** Every Dashboard widget query starts with this prefix. */
@@ -81,6 +82,9 @@ export const FORM_SOURCE_QUERY_KEYS: ReadonlySet<string> = new Set([
   "product-autocomplete",
   "expense-employee-suggestions",
   "user-roles",
+  "complaint-assignees",
+  "complaint-customer-lookup",
+  "complaint-product-lookup",
 ]);
 
 /** Never refetched by realtime events (generated files). */

@@ -1,0 +1,28 @@
+const express = require("express");
+const router = express.Router();
+const authenticate = require("../middlewares/authenticate");
+const emitOnSuccess = require("../middlewares/emitOnSuccess");
+const authorize = require("../middlewares/authorize");
+const complaintController = require("../controllers/complaint.controller");
+
+// Realtime: emit these events after a write succeeds (see middlewares/emitOnSuccess.js).
+const realtime = emitOnSuccess("complaint", ["complaints:changed"]);
+
+const ROUTE_PATH = "/complaints";
+
+// Static paths are declared before /:id so they are never swallowed by the param route.
+router.get("/stats", authenticate, authorize(ROUTE_PATH, "read"), complaintController.getComplaintStats);
+router.get("/lookups/users", authenticate, authorize(ROUTE_PATH, "read"), complaintController.getAssignableUsers);
+router.get("/lookups/customers", authenticate, authorize(ROUTE_PATH, "read"), complaintController.searchCustomers);
+router.get("/lookups/products", authenticate, authorize(ROUTE_PATH, "read"), complaintController.searchProducts);
+
+router.get("/", authenticate, authorize(ROUTE_PATH, "read"), complaintController.getComplaints);
+router.post("/", authenticate, authorize(ROUTE_PATH, "create"), realtime("created"), complaintController.createComplaint);
+router.get("/:id", authenticate, authorize(ROUTE_PATH, "read"), complaintController.getComplaintById);
+router.put("/:id", authenticate, authorize(ROUTE_PATH, "update"), realtime("updated"), complaintController.updateComplaint);
+// Relationship-based (assignee/creator/Admin) — enforced in the controller, see canTransition.
+router.patch("/:id/status", authenticate, authorize(ROUTE_PATH, "read"), realtime("status_changed"), complaintController.updateComplaintStatus);
+// Admin-only — enforced in the controller too.
+router.delete("/:id", authenticate, authorize(ROUTE_PATH, "delete"), realtime("deleted"), complaintController.deleteComplaint);
+
+module.exports = router;
