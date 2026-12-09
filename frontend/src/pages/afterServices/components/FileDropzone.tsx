@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { CloudUpload } from "lucide-react";
-import { AFTER_SERVICE_ACCEPT, AFTER_SERVICE_MAX_FILE_MB, AFTER_SERVICE_MAX_FILES } from "@/shared/constants/afterServiceFiles";
+import { AFTER_SERVICE_ACCEPT, AFTER_SERVICE_MAX_FILES } from "@/shared/constants/afterServiceFiles";
 
 interface Props {
   onFiles: (files: File[]) => void;
@@ -51,7 +51,7 @@ const FileDropzone = ({ onFiles, disabled }: Props) => {
         Drag files here or <span className="text-[#3d6fe0]">browse</span>
       </p>
       <p className="text-[11px] text-slate-500">
-        bin, hex, ori, mod · pdf, txt, doc(x), xls(x) · jpg, png, webp · zip, rar, 7z · exe, msi, apk — up to {AFTER_SERVICE_MAX_FILE_MB} MB each, {AFTER_SERVICE_MAX_FILES} files max
+        bin, hex, ori, mod · pdf, txt, doc(x), xls(x) · jpg, png, webp · zip, rar, 7z · exe, msi, apk — any size, {AFTER_SERVICE_MAX_FILES} files max
       </p>
       <input
         ref={inputRef}

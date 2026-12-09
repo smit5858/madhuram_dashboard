@@ -18,9 +18,9 @@ const ProductImage = sequelize.define(
       allowNull: false,
     },
     data: {
-      // MEDIUMBLOB (16 MB) — uploads are capped at 5 MB and usually ~200-400 KB after the
-      // frontend's resize, so a plain BLOB (64 KB) would be too small.
-      type: DataTypes.BLOB("medium"),
+      // LONGBLOB (4 GB) — there is no upload size limit; photos are usually ~200-400 KB after the
+      // frontend's resize. Very large rows also need MySQL's max_allowed_packet raised to match.
+      type: DataTypes.BLOB("long"),
       allowNull: false,
     },
     mimeType: {

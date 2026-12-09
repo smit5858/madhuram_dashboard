@@ -36,7 +36,6 @@ import {
     ClipboardCheck,
     ListTodo,
     FolderKanban,
-    Clock,
     AppWindow,
     Wrench,
     Headset,
@@ -74,7 +73,6 @@ const ROUTE_ICON_MAP: Record<string, LucideIcon> = {
     "/settings/platforms": Share2,
     "/tasks": ListTodo,
     "/projects": FolderKanban,
-    "/timesheets": Clock,
 };
 
 // Parent-group icons that must differ from a child sharing the same `path`

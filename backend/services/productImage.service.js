@@ -9,7 +9,8 @@ const logger = require("../helper/logger");
 // MAX_IMAGES_PER_PRODUCT per product. List/detail queries only ever read the light columns
 // (REF_ATTRS); the binary is served one photo at a time by GET /products/:id/images/:imageId.
 // The photo with the lowest sortOrder is the cover (shown first, used as the share PDF hero).
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+// No size limit on product photos (the frontend still resizes them to ~1600px JPEG before upload).
+const MAX_IMAGE_BYTES = Infinity;
 const MAX_IMAGES_PER_PRODUCT = 4;
 const REF_ATTRS = ["id", "productId", "sortOrder"];
 const ORDER = [
@@ -33,7 +34,6 @@ const detectImageType = (buf) => {
 
 const validateImageBuffer = (buffer) => {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) throw httpError("No image received", 400);
-  if (buffer.length > MAX_IMAGE_BYTES) throw httpError("Image must be 5 MB or smaller", 413);
   const type = detectImageType(buffer);
   if (!type) throw httpError("Only JPEG or PNG images are supported", 400);
   return type;
@@ -108,7 +108,7 @@ const migrateLegacyProductImageFiles = async () => {
       if (fs.existsSync(filePath)) {
         const buffer = fs.readFileSync(filePath);
         const type = detectImageType(buffer);
-        if (type && buffer.length <= MAX_IMAGE_BYTES) {
+        if (type) {
           await sequelize.transaction(async (transaction) => {
             const count = await ProductImage.count({ where: { productId: product.id }, transaction });
             if (count < MAX_IMAGES_PER_PRODUCT) {

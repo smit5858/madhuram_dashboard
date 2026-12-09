@@ -41,7 +41,7 @@ const upload = multer({
 }).array("files", MAX_FILES_PER_ENTRY);
 
 const MULTER_MESSAGES = {
-  LIMIT_FILE_SIZE: `Each file must be ${MAX_FILE_MB} MB or smaller`,
+  LIMIT_FILE_SIZE: Number.isFinite(MAX_FILE_MB) ? `Each file must be ${MAX_FILE_MB} MB or smaller` : "File is too large",
   LIMIT_FILE_COUNT: `You can upload at most ${MAX_FILES_PER_ENTRY} files at a time`,
   LIMIT_UNEXPECTED_FILE: `You can upload at most ${MAX_FILES_PER_ENTRY} files at a time`,
 };

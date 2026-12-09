@@ -29,7 +29,7 @@ const MODULE_ROUTES = {
   customers: ["/customers", "/account/debited"],
   dashboard: ["/dashboard"],
   leads: ["/leads"],
-  tasks: ["/tasks", "/projects", "/timesheets"],
+  tasks: ["/tasks", "/projects"],
   users: ["/users", "/setting/route-setting", "/setting/role-management"],
   settings: ["/settings/platforms", "/setting/route-setting", "/setting/role-management"],
   afterServices: ["/after-services"],

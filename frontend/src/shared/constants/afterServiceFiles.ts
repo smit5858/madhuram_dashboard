@@ -1,5 +1,5 @@
 /**
- * Client-side mirror of backend/config/afterService.js (ALLOWED_FILE_TYPES, size/count limits).
+ * Client-side mirror of backend/config/afterService.js (ALLOWED_FILE_TYPES, count limit; no size limit).
  * Only used to reject obviously wrong files before uploading — the backend re-checks extension,
  * size and magic bytes and is the real boundary. Keep both lists in sync when adding a type.
  */
@@ -28,8 +28,6 @@ export const AFTER_SERVICE_FILE_TYPES: Record<string, AfterServiceFileCategory> 
   apk: "application",
 };
 
-export const AFTER_SERVICE_MAX_FILE_MB = 20;
-export const AFTER_SERVICE_MAX_FILE_BYTES = AFTER_SERVICE_MAX_FILE_MB * 1024 * 1024;
 export const AFTER_SERVICE_MAX_FILES = 20;
 export const AFTER_SERVICE_TITLE_MAX = 200;
 export const AFTER_SERVICE_DESCRIPTION_MAX = 10000;
@@ -51,13 +49,12 @@ export const getFileCategory = (name: string): AfterServiceFileCategory =>
 export const validateAfterServiceFile = (file: File): string | null => {
   if (!AFTER_SERVICE_FILE_TYPES[getFileExtension(file.name)]) return "File type not allowed";
   if (file.size === 0) return "File is empty";
-  if (file.size > AFTER_SERVICE_MAX_FILE_BYTES) return `Larger than ${AFTER_SERVICE_MAX_FILE_MB} MB`;
   return null;
 };
 
 export const formatFileSize = (bytes: number): string => {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
+  const units = ["B", "KB", "MB", "GB", "TB"];
   const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   const value = bytes / 1024 ** i;
   return `${value >= 10 || i === 0 ? Math.round(value) : value.toFixed(1)} ${units[i]}`;

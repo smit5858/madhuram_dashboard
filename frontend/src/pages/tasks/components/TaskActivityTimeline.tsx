@@ -1,4 +1,4 @@
-import { ArrowRightLeft, Calendar, CheckCircle2, Clock, Edit2, Flag, Plus, RotateCcw, StickyNote, UserMinus, UserPlus } from "lucide-react";
+import { ArrowRightLeft, Calendar, CheckCircle2, Edit2, Flag, Plus, RotateCcw, StickyNote, UserMinus, UserPlus } from "lucide-react";
 import type { TaskActivityEntry } from "@/services/task.service";
 import { formatDateTime } from "@/shared/utils/date";
 import { taskStatusLabel } from "@/shared/constants/taskStatus";
@@ -23,9 +23,6 @@ const ACTION_META: Record<string, ActivityMeta> = {
   DESCRIPTION_CHANGED: { label: "Task Updated", icon: Edit2, dotClass: "bg-slate-100 text-slate-600 ring-slate-200" },
   PRIORITY_CHANGED: { label: "Priority Changed", icon: Flag, dotClass: "bg-slate-100 text-slate-600 ring-slate-200" },
   DUE_DATE_CHANGED: { label: "Due Date Changed", icon: Calendar, dotClass: "bg-slate-100 text-slate-600 ring-slate-200" },
-  TIMESHEET_ADDED: { label: "Time Logged", icon: Clock, dotClass: "bg-green-50 text-green-600 ring-green-100" },
-  TIMESHEET_UPDATED: { label: "Work Log Updated", icon: Clock, dotClass: "bg-blue-50 text-blue-600 ring-blue-100" },
-  TIMESHEET_DELETED: { label: "Work Log Deleted", icon: Clock, dotClass: "bg-rose-50 text-rose-600 ring-rose-100" },
 };
 
 const FALLBACK_META: ActivityMeta = { label: "Activity", icon: Edit2, dotClass: "bg-slate-100 text-slate-600 ring-slate-200" };
@@ -74,13 +71,6 @@ const describe = (entry: TaskActivityEntry): { text: React.ReactNode; quote?: st
       return { text: <>{actor} changed priority from <Strong>{from || "—"}</Strong> → <Strong>{to || "—"}</Strong></> };
     case "DUE_DATE_CHANGED":
       return { text: <>{actor} changed the due date from <Strong>{shortDate(from)}</Strong> to <Strong>{shortDate(to)}</Strong></> };
-    // The backend writes these with the details (date, duration, what changed) in `note`.
-    case "TIMESHEET_ADDED":
-      return { text: <>{actor} logged time on this task</>, quote: entry.note || undefined };
-    case "TIMESHEET_UPDATED":
-      return { text: <>{actor} updated a work log on this task</>, quote: entry.note || undefined };
-    case "TIMESHEET_DELETED":
-      return { text: <>{actor} deleted a work log on this task</>, quote: entry.note || undefined };
     default:
       return { text: <>{actor} {entry.action.replace(/_/g, " ").toLowerCase()}</> };
   }

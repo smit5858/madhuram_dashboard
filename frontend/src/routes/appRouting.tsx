@@ -29,7 +29,6 @@ const PlatformManagement = lazy(() => import('../pages/settings/PlatformManageme
 const Projects = lazy(() => import('../pages/projects/Projects'));
 const ProjectDetail = lazy(() => import('../pages/projects/ProjectDetail'));
 const Tasks = lazy(() => import('../pages/tasks/Tasks'));
-const Timesheets = lazy(() => import('../pages/timesheets/Timesheets'));
 const AfterServices = lazy(() => import('../pages/afterServices/AfterServices'));
 const AfterServiceForm = lazy(() => import('../pages/afterServices/AfterServiceForm'));
 const AfterServiceDetail = lazy(() => import('../pages/afterServices/AfterServiceDetail'));
@@ -353,20 +352,6 @@ const routesConfig = [
               <Suspense fallback={<LoadingFallback />}>
                 <MainLayout>
                   <Tasks />
-                </MainLayout>
-              </Suspense>
-            </PermissionGuard>
-          </AuthGuard>
-        )
-      },
-      {
-        path: Routing.Timesheets,
-        element: (
-          <AuthGuard>
-            <PermissionGuard requiredPath="/timesheets">
-              <Suspense fallback={<LoadingFallback />}>
-                <MainLayout>
-                  <Timesheets />
                 </MainLayout>
               </Suspense>
             </PermissionGuard>

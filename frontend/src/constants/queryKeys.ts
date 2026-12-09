@@ -53,7 +53,7 @@ export const QUERY_KEY_GROUPS = {
   ],
   customers: ["customers", "customer-autocomplete", "customer-ledger", "debtors"],
   leads: ["leads", "lead-stats"],
-  tasks: ["tasks", "projects", "timesheets"],
+  tasks: ["tasks", "projects"],
   users: ["users", "user-roles", "roles", "role-assign-users", "route-setting-users", "route-setting-permissions"],
   settings: ["platforms", "platforms-picker", "roles", "user-roles", "route-setting-permissions"],
   afterServices: ["after-services", "after-service"],

@@ -18,7 +18,8 @@ const AfterServiceFile = sequelize.define(
     storedName: { type: DataTypes.STRING(64), allowNull: false },
     mimeType: { type: DataTypes.STRING(150), allowNull: false },
     extension: { type: DataTypes.STRING(10), allowNull: false },
-    sizeBytes: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false },
+    // BIGINT: files may be larger than 4 GB now that there is no upload size limit.
+    sizeBytes: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
   },
   {
     tableName: "after_service_files",

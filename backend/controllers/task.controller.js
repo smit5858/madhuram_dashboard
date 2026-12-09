@@ -94,7 +94,7 @@ const isNumericId = (value) => !!value && /^\d+$/.test(value);
 // resolve those to names on read so the timeline is always human-readable.
 const fetchTaskActivity = async (taskId) => {
   const rows = await ActivityLog.findAll({
-    where: { entityType: "TASK", entityId: taskId },
+    where: { entityType: "TASK", entityId: taskId, action: { [Op.notLike]: "TIMESHEET_%" } },
     include: [{ model: User, as: "actor", attributes: ["id", "name"] }],
     order: [["createdAt", "DESC"], ["id", "DESC"]],
   });
@@ -832,11 +832,3 @@ exports.deleteTask = async (req, res) => {
   }
 };
 
-// Shared with timesheet.controller.js so a work log can only be booked against a task the user
-// is allowed to see (same visibility rule as the task list/detail endpoints).
-exports.canViewTask = canViewTask;
-exports.buildTaskScopeWhere = buildTaskScopeWhere;
-// Shared with timesheet.controller.js so a work log/timer can only be booked against a task the
-// user is actually assigned to (or created/admins) — merely being able to *view* a task (e.g. as
-// a fellow project member) must not be enough to log time against a colleague's task.
-exports.canActOnTask = canActOnTask;

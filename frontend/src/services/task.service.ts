@@ -36,7 +36,7 @@ export interface TaskActivityEntry {
   action: string;
   actorId: number;
   actor?: TaskUserRef | null;
-  /** Whose record the entry is about, when that isn't the actor (timesheet entries an Admin edits). */
+  /** Whose record the entry is about, when that isn't the actor. */
   subject?: TaskUserRef | null;
   oldValue?: string | null;
   newValue?: string | null;

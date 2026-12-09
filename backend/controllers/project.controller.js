@@ -316,7 +316,3 @@ exports.deleteProject = async (req, res) => {
   }
 };
 
-// Shared with timesheet.controller.js so a work log can only be booked against a project the
-// user is allowed to see (same membership rule as the project list/detail endpoints).
-exports.buildProjectScopeWhere = buildProjectScopeWhere;
-exports.canAccessProject = canAccessProject;

@@ -1,8 +1,6 @@
 /** Longest side of an uploaded product photo — plenty for a phone-sized catalogue card / PDF. */
 const MAX_DIMENSION = 1600;
 const JPEG_QUALITY = 0.85;
-/** Raw file size accepted before resizing (phone camera photos are often 5–12 MB). */
-export const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
 
 const loadImage = (file: File) =>
   new Promise<HTMLImageElement>((resolve, reject) => {
@@ -26,7 +24,6 @@ const loadImage = (file: File) =>
  */
 export const prepareProductImage = async (file: File): Promise<Blob> => {
   if (!file.type.startsWith("image/")) throw new Error("Please choose an image file");
-  if (file.size > MAX_SOURCE_BYTES) throw new Error("Image is too large (max 20 MB)");
 
   const img = await loadImage(file);
   const scale = Math.min(1, MAX_DIMENSION / Math.max(img.naturalWidth, img.naturalHeight));

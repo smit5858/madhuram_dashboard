@@ -19,8 +19,9 @@ app.use((req, res, next) => {
   next();
 });
 app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// No request body size limit (Express's default is 100 KB).
+app.use(express.json({ limit: Infinity }));
+app.use(express.urlencoded({ extended: true, limit: Infinity, parameterLimit: Infinity }));
 app.use(morgan("dev", { stream: { write: (msg) => logger.info(msg.trim()) } }));
 
 const permissions = require("./routes/permission.routes");
@@ -45,7 +46,6 @@ const leads = require("./routes/lead.routes");
 const platforms = require("./routes/platform.routes");
 const projects = require("./routes/project.routes");
 const tasks = require("./routes/task.routes");
-const timesheets = require("./routes/timesheet.routes");
 const afterServices = require("./routes/afterService.routes");
 const complaints = require("./routes/complaint.routes");
 
@@ -75,7 +75,6 @@ app.use("/leads", leads);
 app.use("/platforms", platforms);
 app.use("/projects", projects);
 app.use("/tasks", tasks);
-app.use("/timesheets", timesheets);
 app.use("/after-services", afterServices);
 app.use("/complaints", complaints);
 
@@ -86,6 +85,9 @@ const { Route, Role, UserPermission } = require("./models");
 
 // Wrap Express in an http.Server so Socket.io can attach
 const httpServer = http.createServer(app);
+// Node aborts any request still being received after 5 minutes by default, which would cut off
+// large uploads on slow connections. 0 = no limit.
+httpServer.requestTimeout = 0;
 
 // Every path below used to be a live system route (see ensureAllRoutesAndPermissions) that was
 // later renamed/removed. Route.findOrCreate matches on path, so renaming a route's path — even
@@ -104,6 +106,7 @@ const STALE_ROUTE_PATHS = [
   "/account/credit",
   "/account/pending-bills",
   "/setting",
+  "/timesheets",
 ];
 
 const ensureAllRoles = async () => {
@@ -151,7 +154,6 @@ const ensureAllRoutesAndPermissions = async () => {
       { name: "Platforms", path: "/settings/platforms", module: "Setting" },
       { name: "Projects", path: "/projects", module: "Tasks" },
       { name: "Tasks", path: "/tasks", module: "Tasks" },
-      { name: "Timesheet", path: "/timesheets", module: "Tasks" },
       { name: "After Services", path: "/after-services" },
       { name: "Complaints", path: "/complaints" },
     ];
@@ -456,44 +458,6 @@ const grantInitialTasksAccess = async () => {
   }
 };
 
-// Timesheet ships with default access for every non-Admin role — any employee should be able to
-// log and review their own hours on day one. canUpdate/canDelete are NOT granted: editing or
-// deleting a timesheet entry is Admin-only (enforced in timesheet.controller.js regardless of
-// these flags); viewAllRecords stays false so
-// each user sees only their own timesheet — an Admin can grant "view all" per user afterwards via
-// Settings → Route Setting (Admin itself always sees everyone's). findOrCreate keeps this
-// additive/idempotent, same as grantInitialTasksAccess above.
-const grantInitialTimesheetAccess = async () => {
-  try {
-    const { Op } = require("sequelize");
-    const { User } = require("./models");
-
-    const route = await Route.findOne({ where: { path: "/timesheets" } });
-    if (!route) return;
-
-    const nonAdminRoles = await Role.findAll({ where: { name: { [Op.ne]: "Admin" } } });
-    for (const role of nonAdminRoles) {
-      const roleUsers = await User.findAll({ where: { roleId: role.id } });
-      for (const user of roleUsers) {
-        await UserPermission.findOrCreate({
-          where: { userId: user.id, routeId: route.id },
-          defaults: {
-            userId: user.id,
-            routeId: route.id,
-            canRead: true,
-            canCreate: true,
-            canUpdate: false,
-            canDelete: false,
-            viewAllRecords: false,
-          },
-        });
-      }
-    }
-  } catch (e) {
-    console.warn("Could not grant initial Timesheet access:", e.message);
-  }
-};
-
 const renameSalesTables = async () => {
   const queryInterface = sequelize.getQueryInterface();
   const tables = await queryInterface.showAllTables();
@@ -580,25 +544,6 @@ const ensurePendingBillPaymentBillIdNullable = async () => {
   const columns = await queryInterface.describeTable("pending_bill_payments");
   if (columns.pendingBillId && columns.pendingBillId.allowNull === false) {
     await queryInterface.changeColumn("pending_bill_payments", "pendingBillId", { type: DataTypes.INTEGER, allowNull: true });
-  }
-};
-
-// Same sync({alter:true}) limitation as ensureUserRoleIdNullable above — timesheet_entries.endTime
-// and durationMinutes became optional once a RUNNING (live Start/End Time timer) entry can exist
-// without them yet — see timesheetEntry.model.js. Idempotent.
-const ensureTimesheetEntryFieldsNullable = async () => {
-  const { DataTypes } = require("sequelize");
-  const queryInterface = sequelize.getQueryInterface();
-  const tables = await queryInterface.showAllTables();
-  const tableNames = tables.map((table) => (typeof table === "string" ? table : table.tableName));
-  if (!tableNames.includes("timesheet_entries")) return;
-
-  const columns = await queryInterface.describeTable("timesheet_entries");
-  if (columns.endTime && columns.endTime.allowNull === false) {
-    await queryInterface.changeColumn("timesheet_entries", "endTime", { type: DataTypes.TIME, allowNull: true });
-  }
-  if (columns.durationMinutes && columns.durationMinutes.allowNull === false) {
-    await queryInterface.changeColumn("timesheet_entries", "durationMinutes", { type: DataTypes.INTEGER, allowNull: true });
   }
 };
 
@@ -894,9 +839,6 @@ sequelize
     return ensureComplaintAssignedToNullable();
   })
   .then(() => {
-    return ensureTimesheetEntryFieldsNullable();
-  })
-  .then(() => {
     return ensurePendingBillPaymentBillIdNullable();
   })
   .then(() => {
@@ -935,7 +877,6 @@ sequelize
     await grantInitialPendingBillAccess();
     await grantInitialLeadsAccess();
     await grantInitialTasksAccess();
-    await grantInitialTimesheetAccess();
     await grantInitialComplaintsAccess();
     await backfillComplaintAssignees();
     await ensureOtherProductSeeded();

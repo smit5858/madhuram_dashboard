@@ -15,7 +15,6 @@ import TaskFormModal from "./TaskFormModal";
 import TaskNotes from "./TaskNotes";
 import ConfirmDeleteModal from "./ConfirmDeleteModal";
 import TaskActivityTimeline from "./TaskActivityTimeline";
-import TaskTimeLogged from "@/pages/timesheets/components/TaskTimeLogged";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -318,8 +317,6 @@ const TaskViewModal = ({ taskId, onClose }: TaskViewModalProps) => {
               </div>
             )}
           </div>
-
-          <TaskTimeLogged task={{ id: task.id, title: task.title, status: task.status, projectId: task.projectId, project: task.project }} />
 
           <div className="rounded-xl border border-slate-100 p-4">
             <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">Notes</div>

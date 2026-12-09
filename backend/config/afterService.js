@@ -62,13 +62,14 @@ const positiveNumber = (value, fallback) => {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 };
 
-const MAX_FILE_MB = positiveNumber(process.env.AFTER_SERVICE_MAX_FILE_MB, 20);
+// No per-file size limit by default. Set AFTER_SERVICE_MAX_FILE_MB to a positive number to cap it again.
+const MAX_FILE_MB = positiveNumber(process.env.AFTER_SERVICE_MAX_FILE_MB, Infinity);
 
 module.exports = {
   ALLOWED_FILE_TYPES,
   PREVIEWABLE_CATEGORIES,
   MAX_FILE_MB,
-  MAX_FILE_BYTES: Math.floor(MAX_FILE_MB * 1024 * 1024),
+  MAX_FILE_BYTES: Number.isFinite(MAX_FILE_MB) ? Math.floor(MAX_FILE_MB * 1024 * 1024) : Infinity,
   MAX_FILES_PER_ENTRY: positiveNumber(process.env.AFTER_SERVICE_MAX_FILES, 20),
   TITLE_MAX_LENGTH: 200,
   DESCRIPTION_MAX_LENGTH: 10000,

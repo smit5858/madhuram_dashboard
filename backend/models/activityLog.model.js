@@ -1,7 +1,7 @@
 const { DataTypes } = require("sequelize");
 const sequelize = require("../config/db");
 
-// Generic, append-only audit trail for Tasks, Projects, Timesheet entries and Complaints — polymorphic (entityType/entityId)
+// Generic, append-only audit trail for Tasks, Projects and Complaints — polymorphic (entityType/entityId)
 // rather than one table per entity, same convention as StockMovement's referenceType/
 // referenceId. Every mutating action in task.controller.js/project.controller.js writes one row
 // here inside the same transaction as the underlying change (see services/activityLog.service.js)
@@ -16,6 +16,8 @@ const ActivityLog = sequelize.define(
       autoIncrement: true,
     },
     entityType: {
+      // "TIMESHEET" (and the TIMESHEET_* actions below) belong to the removed Timesheet module. They
+      // stay in the ENUMs only so sync({alter:true}) never fails on historical rows; nothing writes them.
       type: DataTypes.ENUM("TASK", "PROJECT", "TIMESHEET", "COMPLAINT"),
       allowNull: false,
     },
@@ -65,7 +67,7 @@ const ActivityLog = sequelize.define(
       },
     },
     // The user an entry is *about* when that differs from the actor — e.g. an Admin correcting an
-    // employee's timesheet entry. Null for Task/Project rows.
+    // employee's record. Null for Task/Project rows.
     subjectUserId: {
       type: DataTypes.INTEGER,
       allowNull: true,

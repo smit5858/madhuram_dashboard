@@ -33,7 +33,6 @@ const TaskAssignee = require("./taskAssignee.model");
 const TaskStatusHistory = require("./taskStatusHistory.model");
 const ActivityLog = require("./activityLog.model");
 const TaskNote = require("./taskNote.model");
-const TimesheetEntry = require("./timesheetEntry.model");
 const AfterService = require("./afterService.model");
 const AfterServiceFile = require("./afterServiceFile.model");
 const SaleCancellationLog = require("./saleCancellationLog.model");
@@ -268,17 +267,6 @@ Task.hasMany(TaskNote, { foreignKey: "taskId", as: "notes" });
 TaskNote.belongsTo(Task, { foreignKey: "taskId" });
 TaskNote.belongsTo(User, { foreignKey: "createdBy", as: "author" });
 
-// TimesheetEntry ↔ User (the employee who logged it), Task, Project — see
-// timesheetEntry.model.js. The task/project links are nullable (detached rather than deleted
-// when the task/project is removed).
-User.hasMany(TimesheetEntry, { foreignKey: "userId" });
-TimesheetEntry.belongsTo(User, { foreignKey: "userId", as: "user" });
-TimesheetEntry.belongsTo(User, { foreignKey: "updatedBy", as: "editor" });
-Task.hasMany(TimesheetEntry, { foreignKey: "taskId", as: "timesheetEntries" });
-TimesheetEntry.belongsTo(Task, { foreignKey: "taskId", as: "task" });
-Project.hasMany(TimesheetEntry, { foreignKey: "projectId", as: "timesheetEntries" });
-TimesheetEntry.belongsTo(Project, { foreignKey: "projectId", as: "project" });
-
 // ActivityLog is polymorphic (entityType/entityId — see activityLog.model.js) so it has no
 // direct FK association to Task/Project; it's queried by entityType+entityId instead. Only
 // the actor relation is a real FK.
@@ -356,7 +344,6 @@ module.exports = {
   TaskStatusHistory,
   ActivityLog,
   TaskNote,
-  TimesheetEntry,
   AfterService,
   AfterServiceFile,
   SaleCancellationLog,
