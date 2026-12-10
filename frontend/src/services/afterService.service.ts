@@ -1,5 +1,5 @@
 import type { AxiosProgressEvent } from "axios";
-import httpService from "./http-service";
+import httpService, { toAbsoluteApiUrl } from "./http-service";
 import type { AfterServiceFileCategory } from "@/shared/constants/afterServiceFiles";
 
 export interface AfterServiceFileData {
@@ -79,9 +79,13 @@ export interface AfterServiceShareLink {
   url: string;
 }
 
-/** Public, expiring download links (one per file) to put in the WhatsApp message — any type, any size. */
-const getShareLinks = (id: number) =>
-  httpService.get<{ success: boolean; data: AfterServiceShareLink[]; meta: { expiresIn: string } }>(`/after-services/${id}/share-links`);
+/** Public, expiring download links (one per file) to put in the WhatsApp message — any type, any size.
+ *  The backend returns paths; they're made absolute with the dashboard's own API address (which already
+ *  includes any /api prefix of the live server) unless the backend has PUBLIC_API_URL configured. */
+const getShareLinks = async (id: number): Promise<AfterServiceShareLink[]> => {
+  const res = await httpService.get<{ success: boolean; data: { fileId: number; path: string; url: string | null }[] }>(`/after-services/${id}/share-links`);
+  return res.data.data.map((l) => ({ fileId: l.fileId, url: l.url ?? toAbsoluteApiUrl(l.path) }));
+};
 
 const downloadFile = (id: number, fileId: number) =>
   httpService.get<Blob>(`/after-services/${id}/files/${fileId}/download`, { responseType: "blob" });

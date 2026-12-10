@@ -8,6 +8,11 @@ const getBaseURL = (url: string): string => {
     return url;
 }
 
+/** Absolute URL of a backend path, using the same API base as every request (VITE_APP_BASE_URL,
+ *  which may be relative like "/api" or include a path prefix). */
+export const toAbsoluteApiUrl = (path: string): string =>
+    new URL(getBaseURL(import.meta.env.VITE_APP_BASE_URL ?? "http://localhost:3000") + path, window.location.origin).href;
+
 axios.interceptors.request.use(
     async (config: InternalAxiosRequestConfig) => {
         const backend_url = import.meta.env.VITE_APP_BASE_URL ?? "http://localhost:3000";

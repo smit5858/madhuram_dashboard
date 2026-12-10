@@ -17,6 +17,6 @@ export const afterServiceShareFilesQuery = (entry: Pick<AfterServiceData, "id">,
 /** React Query options for the public download links (one per file) put in the WhatsApp message. */
 export const afterServiceShareLinksQuery = (entry: Pick<AfterServiceData, "id" | "files">) => ({
   queryKey: ["after-service-share-links", entry.id, entry.files.map((f) => f.id).join(",")],
-  queryFn: async () => (await afterServiceService.getShareLinks(entry.id)).data.data,
+  queryFn: () => afterServiceService.getShareLinks(entry.id),
   staleTime: 10 * 60_000,
 });

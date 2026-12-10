@@ -218,16 +218,19 @@ exports.downloadFile = async (req, res) => {
 
 // GET /after-services/:id/share-links — one public download link per file, for the WhatsApp message.
 // Links work without logging in (customers open them) and expire after SHARE_LINK_EXPIRY.
+// `path` is relative to the API base: the dashboard prefixes it with the API address it already uses
+// (a reverse proxy may mount this server under e.g. /api, which the server itself can't see).
+// `url` is only filled in when PUBLIC_API_URL is configured, and then takes precedence.
 exports.getShareLinks = async (req, res) => {
   try {
     const id = parseId(req.params.id);
     const entry = id ? await AfterService.findByPk(id, { attributes: ["id"], include: [FILE_INCLUDE], order: FILE_ORDER }) : null;
     if (!entry) return res.status(404).json({ success: false, message: NOT_FOUND });
 
-    const base = PUBLIC_API_URL || `${req.protocol}://${req.get("host")}`;
     const data = entry.files.map((file) => {
       const token = generateFileShareToken({ e: entry.id, f: file.id }, SHARE_LINK_EXPIRY);
-      return { fileId: file.id, url: `${base}/after-services/shared/${token}/${encodeURIComponent(file.originalName)}` };
+      const path = `/after-services/shared/${token}/${encodeURIComponent(file.originalName)}`;
+      return { fileId: file.id, path, url: PUBLIC_API_URL ? `${PUBLIC_API_URL}${path}` : null };
     });
     return res.status(200).json({ success: true, data, meta: { expiresIn: SHARE_LINK_EXPIRY } });
   } catch (err) {

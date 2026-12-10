@@ -75,8 +75,8 @@ module.exports = {
   DESCRIPTION_MAX_LENGTH: 10000,
   // How long a WhatsApp download link keeps working (jsonwebtoken format: "30d", "12h", ...).
   SHARE_LINK_EXPIRY: process.env.AFTER_SERVICE_SHARE_LINK_EXPIRY || "30d",
-  // Public address of this backend as customers reach it (e.g. https://api.example.com). Download
-  // links are built from it; when unset, the address the dashboard used for the request is used.
+  // Optional public address of this backend as customers reach it (e.g. https://example.com/api).
+  // When unset, the dashboard builds download links from its own VITE_APP_BASE_URL, which is usually right.
   PUBLIC_API_URL: (process.env.PUBLIC_API_URL || "").replace(/\/+$/, ""),
   // Root for runtime uploads; After Service files live in <UPLOAD_DIR>/after_services/<id>/.
   UPLOAD_ROOT: path.resolve(process.env.UPLOAD_DIR || path.join(__dirname, "../uploads")),
