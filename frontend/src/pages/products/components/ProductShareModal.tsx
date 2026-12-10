@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
-import { Check, ChevronDown, ChevronUp, Download, Loader2, MessageCircle, RotateCcw, Share2, XCircle } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, ClipboardCopy, Download, ExternalLink, Globe, Link2, Loader2, MessageCircle, RotateCcw, Send, Share2, XCircle } from "lucide-react";
+import RichTextContent from "@/shared/components/richText/RichTextContent";
+import { descriptionImageUrls } from "@/shared/utils/richText";
 import { blurNumberInputOnWheel } from "@/shared/utils/input";
 import LOGO from "@/assets/logo.png";
 import productService, { type ProductApiBase, type ProductData, type ProductImageRef } from "@/services/product.service";
@@ -12,10 +14,13 @@ import { canShareFiles, downloadBlob, getBlobErrorMessage, shareFile } from "@/s
 import {
   SHARE_COMPANY_NAME,
   SHARE_TAGLINE,
+  buildProductDetailsHtml,
   buildProductShareMessage,
+  copyRichText,
   formatSharePrice,
   getProductWhatsAppUrl,
   productShareFileName,
+  productShareLink,
   toCustomerProduct,
 } from "@/pages/products/utils/productShare";
 
@@ -27,7 +32,14 @@ interface ProductShareModalProps {
   onImageChange?: (images: ProductImageRef[]) => void;
   /** "/software" when opened from the Software page — share PDF and photos then use the Software permission. */
   apiBase?: ProductApiBase;
+  /** Told the new public-page state after Publish/Unpublish, so a parent's snapshot stays fresh. */
+  onPublishChange?: (state: { isPublished: boolean; shareKey: string | null }) => void;
 }
+
+type ApiError = { response?: { data?: { message?: string } }; message?: string };
+
+/** Native share sheet with text/link (no files) — most mobile browsers and Edge/Chrome on Windows. */
+const canShareLink = typeof navigator !== "undefined" && typeof navigator.share === "function";
 
 /** Descriptions longer than this (or with many lines) are collapsed behind "Read more" in the preview. */
 const DESCRIPTION_PREVIEW_CHARS = 260;
@@ -36,11 +48,25 @@ const DESCRIPTION_PREVIEW_LINES = 4;
 /** Share action on the Products table — previews a customer-facing catalogue card built only from
  *  whitelisted fields (see toCustomerProduct), then shares it via WhatsApp, the device share sheet
  *  (PDF file), or a PDF download. Purchase price, dealer, serials and stock info never appear. */
-const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiBase = "/products" }: ProductShareModalProps) => {
+const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiBase = "/products", onPublishChange }: ProductShareModalProps) => {
   const itemLabel = apiBase === "/software" ? "Software" : "Product";
+  const queryClient = useQueryClient();
   const [isDownloading, setIsDownloading] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
-  const baseProduct = useMemo(() => toCustomerProduct(product), [product]);
+  // Public page state — local so Publish/Unpublish shows immediately without waiting for a refetch.
+  const [publishState, setPublishState] = useState({ isPublished: !!product.isPublished, shareKey: product.shareKey ?? null });
+  const baseProduct = useMemo(() => toCustomerProduct({ ...product, ...publishState }), [product, publishState]);
+
+  const publishMutation = useMutation({
+    mutationFn: (isPublished: boolean) => productService.setProductPublished(product.id, isPublished, apiBase),
+    onSuccess: ({ data }) => {
+      setPublishState(data.data);
+      onPublishChange?.(data.data);
+      queryClient.invalidateQueries({ queryKey: [apiBase === "/software" ? "software" : "products"] });
+      toast.success(data.message);
+    },
+    onError: (err: ApiError) => toast.error(err.response?.data?.message || err.message || "Could not update the public page"),
+  });
 
   // Share-only price: starts at the stored selling price and can be changed for this share. It is
   // never saved — it only feeds the preview, the WhatsApp text and the generated PDF (?price=).
@@ -63,7 +89,9 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiB
   const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
   const descriptionParas = cp.description ? cp.description.split("\n") : [];
   const isDescriptionLong =
-    (cp.description?.length ?? 0) > DESCRIPTION_PREVIEW_CHARS || descriptionParas.length > DESCRIPTION_PREVIEW_LINES;
+    (cp.description?.length ?? 0) > DESCRIPTION_PREVIEW_CHARS ||
+    descriptionParas.length > DESCRIPTION_PREVIEW_LINES ||
+    !!cp.descriptionHtml?.includes("<img");
 
   // Prefetched where file sharing is supported: navigator.share must run close to the user's tap,
   // so the PDF has to be ready before the click rather than downloaded inside the handler. Keyed on
@@ -82,20 +110,76 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiB
       { type: "application/pdf" }
     );
 
-  // Text + photos through the share sheet (pick WhatsApp there). A wa.me link can't carry images, so
-  // it's only the fallback when there are no photos or this device can't share image files.
+  // Images inside the rich description (public URLs) — prefetched like the gallery photos, so they can
+  // be attached to the share sheet right on the tap.
+  const descriptionUrls = useMemo(() => descriptionImageUrls(cp.descriptionHtml), [cp.descriptionHtml]);
+  const { data: descriptionBlobs = [] } = useQuery({
+    queryKey: ["product-description-images", ...descriptionUrls],
+    queryFn: () =>
+      Promise.all(
+        descriptionUrls.map(async (url) => {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error("Image could not be loaded");
+          return res.blob();
+        })
+      ),
+    enabled: canShareFiles && descriptionUrls.length > 0,
+    staleTime: Infinity,
+    retry: false,
+  });
+
+  // Two ways a customer gets the photos:
+  // 1. Share sheet (phones, Chrome/Edge on Windows): the photo files + message go straight to WhatsApp.
+  // 2. Otherwise a WhatsApp text link — text can't carry images, so the message includes the public
+  //    link, whose WhatsApp preview card shows the cover photo and which opens every photo.
+  // Hence the offer to publish first when the product has no public link yet.
   const handleWhatsApp = async () => {
     const base = productShareFileName(cp).replace(/\.pdf$/, "");
-    const photos = photoBlobs.map(
-      (blob, i) => new File([blob], `${base}${photoBlobs.length > 1 ? `_${i + 1}` : ""}.jpg`, { type: blob.type || "image/jpeg" })
+    const blobs = [...photoBlobs, ...descriptionBlobs].slice(0, 10);
+    const files = blobs.map(
+      (blob, i) => new File([blob], `${base}${blobs.length > 1 ? `_${i + 1}` : ""}.jpg`, { type: blob.type || "image/jpeg" })
     );
-    if (!photos.length || !navigator.canShare?.({ files: photos })) {
-      window.open(getProductWhatsAppUrl(cp), "_blank", "noopener,noreferrer");
+    const useShareSheet = files.length > 0 && !!navigator.canShare?.({ files });
+
+    const offerPublish =
+      !cp.publicUrl &&
+      canEditImage &&
+      window.confirm(
+        `Publish a public page for "${cp.name}"?\n\nThe WhatsApp message will then include a link that shows the product photo and opens all photos with the formatted description.`
+      );
+
+    // Opened now, while this still counts as the user's tap — a window opened after the publish
+    // request returns would be caught by the popup blocker.
+    let popup: Window | null = null;
+    if (offerPublish && !useShareSheet) {
+      popup = window.open("", "_blank");
+      if (popup) popup.opener = null;
+    }
+
+    let shareCp = cp;
+    if (offerPublish) {
+      try {
+        const { data } = await publishMutation.mutateAsync(true);
+        if (data.data.shareKey) shareCp = { ...cp, publicUrl: productShareLink(data.data.shareKey, cp.name) };
+      } catch {
+        popup?.close();
+        return; // the mutation already showed the error
+      }
+    }
+
+    if (!useShareSheet) {
+      const url = getProductWhatsAppUrl(shareCp);
+      if (popup) popup.location.href = url;
+      else if (!window.open(url, "_blank", "noopener,noreferrer")) toast.error("Allow pop-ups for this site, then tap WhatsApp again");
       return;
     }
     try {
-      await shareFile(photos, { title: `${cp.name} — ${SHARE_COMPANY_NAME}`, text: buildProductShareMessage(cp) });
+      await shareFile(files, { title: `${shareCp.name} — ${SHARE_COMPANY_NAME}`, text: buildProductShareMessage(shareCp) });
     } catch (err) {
+      if ((err as { name?: string })?.name === "NotAllowedError") {
+        toast("Ready — tap WhatsApp again to share", { icon: "👉" });
+        return;
+      }
       toast.error(await getBlobErrorMessage(err, `Failed to share ${itemLabel.toLowerCase()}`));
     }
   };
@@ -122,6 +206,39 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiB
       toast.error(await getBlobErrorMessage(err, `Failed to share ${itemLabel.toLowerCase()}`));
     } finally {
       setIsSharing(false);
+    }
+  };
+
+  // Formatted copy (headings, bold, lists, links, images) for email/Docs; WhatsApp-style text as fallback.
+  const handleCopyDetails = async () => {
+    try {
+      await copyRichText(buildProductDetailsHtml(cp), buildProductShareMessage(cp));
+      toast.success(`${itemLabel} details copied`);
+    } catch {
+      toast.error("Could not copy — your browser blocked clipboard access");
+    }
+  };
+
+  const handleCopyLink = async () => {
+    if (!cp.publicUrl) return;
+    try {
+      await navigator.clipboard.writeText(cp.publicUrl);
+      toast.success("Product link copied");
+    } catch {
+      toast.error("Could not copy — your browser blocked clipboard access");
+    }
+  };
+
+  // Device share sheet with the message and the public link (which shows every photo).
+  const handleShareLink = async () => {
+    try {
+      await navigator.share({
+        title: `${cp.name} — ${SHARE_COMPANY_NAME}`,
+        text: buildProductShareMessage(cp),
+        ...(cp.publicUrl ? { url: cp.publicUrl } : {}),
+      });
+    } catch (err) {
+      if ((err as { name?: string })?.name !== "AbortError") toast.error(`Failed to share ${itemLabel.toLowerCase()}`);
     }
   };
 
@@ -184,6 +301,69 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiB
             </p>
           </div>
 
+          {/* Public product page — a no-login link customers can open to see every photo and the formatted description. */}
+          <div className="mb-3 rounded-xl border border-slate-200 bg-white p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                <Globe className="h-3.5 w-3.5 text-[#3d6fe0]" /> Public product page
+              </p>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  publishState.isPublished ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"
+                }`}
+              >
+                {publishState.isPublished ? "PUBLISHED" : "NOT PUBLISHED"}
+              </span>
+            </div>
+            {cp.publicUrl ? (
+              <>
+                <div className="mt-2 flex items-center gap-1.5">
+                  <input
+                    readOnly
+                    value={cp.publicUrl}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-700 focus:outline-none"
+                  />
+                  <a
+                    href={cp.publicUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Open public page"
+                    className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+                <p className="mt-1 text-[10px] text-slate-400">
+                  Shows the saved price, photos and description — not the share-only price above.
+                </p>
+              </>
+            ) : (
+              <p className="mt-1 text-[10px] text-slate-400">
+                Publish to get a link customers can open without logging in. Stock and purchase details are never shown.
+              </p>
+            )}
+            {canEditImage ? (
+              <button
+                type="button"
+                disabled={publishMutation.isPending}
+                onClick={() => publishMutation.mutate(!publishState.isPublished)}
+                className={`mt-2 inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-bold disabled:opacity-50 ${
+                  publishState.isPublished
+                    ? "border border-slate-200 text-slate-600 hover:bg-slate-50"
+                    : "bg-[#3d6fe0] text-white hover:bg-[#3162d2]"
+                }`}
+              >
+                {publishMutation.isPending && <Loader2 className="h-3 w-3 animate-spin" />}
+                {publishState.isPublished ? "Unpublish" : "Publish product page"}
+              </button>
+            ) : (
+              !publishState.isPublished && (
+                <p className="mt-1 text-[10px] text-amber-600">Ask someone with edit access to publish this {itemLabel.toLowerCase()}.</p>
+              )
+            )}
+          </div>
+
           {/* Catalogue card preview — same design as the PDF; always light, independent of the app theme. */}
           <div className="overflow-hidden rounded-2xl bg-white shadow-md border border-slate-200">
             {/* Header band */}
@@ -233,16 +413,20 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiB
                 </div>
               )}
 
-              {cp.description && (
+              {(cp.descriptionHtml || cp.description) && (
                 <div className="mt-5">
                   <p className="flex items-center gap-2 text-sm font-bold text-slate-900">
                     <span className="h-3.5 w-1 rounded-full bg-[#1652d9]" /> About this product
                   </p>
                   <div className="relative mt-2">
-                    <div className={`space-y-1.5 ${isDescriptionLong && !isDescriptionExpanded ? "max-h-28 overflow-hidden" : ""}`}>
-                      {descriptionParas.map((para, i) => (
-                        <p key={i} className="text-xs leading-relaxed text-slate-600 wrap-break-word">{para}</p>
-                      ))}
+                    <div className={`space-y-1.5 ${isDescriptionLong && !isDescriptionExpanded ? "max-h-40 overflow-hidden" : ""}`}>
+                      {cp.descriptionHtml ? (
+                        <RichTextContent html={cp.descriptionHtml} className="text-xs" />
+                      ) : (
+                        descriptionParas.map((para, i) => (
+                          <p key={i} className="text-xs leading-relaxed text-slate-600 wrap-break-word">{para}</p>
+                        ))
+                      )}
                     </div>
                     {isDescriptionLong && !isDescriptionExpanded && (
                       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-linear-to-t from-white to-transparent" />
@@ -261,7 +445,8 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiB
                 </div>
               )}
 
-              {cp.features.length > 0 && (
+              {/* A rich description already shows its own lists. */}
+              {!cp.descriptionHtml && cp.features.length > 0 && (
                 <div className="mt-5">
                   <p className="flex items-center gap-2 text-sm font-bold text-slate-900">
                     <span className="h-3.5 w-1 rounded-full bg-[#1652d9]" /> Key Features
@@ -289,7 +474,7 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiB
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 border-t border-slate-200 bg-white px-4 py-3 sm:grid-cols-[repeat(auto-fit,minmax(0,1fr))] rounded-b-2xl">
+        <div className="grid grid-cols-2 gap-2 border-t border-slate-200 bg-white px-4 py-3 sm:grid-cols-3 rounded-b-2xl">
           <button
             type="button"
             disabled={isPriceInvalid}
@@ -298,12 +483,39 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiB
           >
             <MessageCircle className="h-4 w-4" /> WhatsApp
           </button>
+          {canShareLink && (
+            <button
+              type="button"
+              disabled={isPriceInvalid}
+              onClick={handleShareLink}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#3d6fe0] px-3 py-2 text-xs font-bold text-white hover:bg-[#3162d2] disabled:opacity-50"
+            >
+              <Send className="h-4 w-4" /> Share
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={isPriceInvalid}
+            onClick={handleCopyDetails}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <ClipboardCopy className="h-4 w-4" /> Copy Details
+          </button>
+          <button
+            type="button"
+            disabled={!cp.publicUrl}
+            onClick={handleCopyLink}
+            title={cp.publicUrl ? "Copy the public product link" : "Publish the product page first"}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <Link2 className="h-4 w-4" /> Copy Link
+          </button>
           {canShareFiles && (
             <button
               type="button"
               disabled={isSharing || isPriceInvalid}
               onClick={handleNativeShare}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#3d6fe0] px-3 py-2 text-xs font-bold text-white hover:bg-[#3162d2] disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
               {isSharing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Share2 className="h-4 w-4" />} Share PDF
             </button>

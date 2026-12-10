@@ -5,6 +5,7 @@ const emitOnSuccess = require("../middlewares/emitOnSuccess");
 const authorize = require("../middlewares/authorize");
 const requireProductType = require("../middlewares/requireProductType");
 const rawImageBody = require("../middlewares/rawImageBody");
+const authorizeAny = require("../middlewares/authorizeAny");
 const productController = require("../controllers/product.controller");
 
 // Realtime: emit these events after a write succeeds (see middlewares/emitOnSuccess.js).
@@ -17,6 +18,8 @@ const softwareOnly = requireProductType("SOFTWARE");
 router.get("/", authenticate, authorize("/software", "read"), productController.getSoftwareProducts);
 // Share card PDF + photos — same handlers as /products, so a /software permission is enough to share.
 router.get("/:id/share.pdf", authenticate, authorize("/software", "read"), softwareOnly, productController.getProductSharePdf);
+router.post("/description-media", authenticate, authorizeAny(["/software"], ["create", "update"]), rawImageBody, productController.uploadDescriptionMedia);
+router.put("/:id/publish", authenticate, authorize("/software", "update"), softwareOnly, realtime("published"), productController.setProductPublished);
 router.get("/:id/images/:imageId", authenticate, authorize("/software", "read"), softwareOnly, productController.getProductImage);
 router.post("/:id/images", authenticate, authorize("/software", "update"), softwareOnly, rawImageBody, realtime("image_added", ["stock:changed"]), productController.uploadProductImage);
 router.put("/:id/images/:imageId/cover", authenticate, authorize("/software", "update"), softwareOnly, realtime("image_updated", ["stock:changed"]), productController.setProductCoverImage);

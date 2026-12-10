@@ -1,4 +1,13 @@
 import type { ProductData } from "@/services/product.service";
+import { toAbsoluteApiUrl } from "@/services/http-service";
+import { htmlToWhatsAppText, toDisplayHtml } from "@/shared/utils/richText";
+
+/** Shareable product link. It points at the API (backend public.routes.js), which serves WhatsApp the
+ *  preview tags — cover photo, name, price — and sends people on to the public product page. */
+export const productShareLink = (shareKey: string, name: string) => {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+  return toAbsoluteApiUrl(`/public/p/${encodeURIComponent(shareKey)}${slug ? `/${slug}` : ""}`);
+};
 
 export const SHARE_COMPANY_NAME = "Madhuram Motors";
 export const SHARE_TAGLINE = "Car Diagnostic Solution";
@@ -11,6 +20,10 @@ export interface CustomerProduct {
   description: string | null;
   features: string[];
   sellingPrice: number | null;
+  /** Sanitized rich description (with formatting/images), when the product has one. */
+  descriptionHtml: string | null;
+  /** Public product page — only while the product is published. */
+  publicUrl: string | null;
 }
 
 const hasValue = (v: unknown) => v !== null && v !== undefined && String(v).trim() !== "";
@@ -35,6 +48,8 @@ export const toCustomerProduct = (p: ProductData): CustomerProduct => {
     description: description || null,
     features,
     sellingPrice: price !== null && price > 0 ? price : null,
+    descriptionHtml: p.descriptionHtml || null,
+    publicUrl: p.isPublished && p.shareKey ? productShareLink(p.shareKey, p.name) : null,
   };
 };
 
@@ -54,11 +69,16 @@ export const buildProductShareMessage = (cp: CustomerProduct): string => {
     `🛠️ *${cp.name}*`,
   ];
   if (cp.sellingPrice !== null) lines.push("", `💰 *Price:* *${formatSharePrice(cp.sellingPrice)}*`, "✅ 100% Genuine Product");
-  if (cp.description) lines.push("", "📝 *About this product*", cp.description);
-  if (cp.features.length) {
+  // Rich descriptions keep their bold/italic/lists as WhatsApp formatting; older plain ones are split
+  // into text + a feature list.
+  const about = cp.descriptionHtml ? htmlToWhatsAppText(cp.descriptionHtml) : cp.description;
+  if (about) lines.push("", "📝 *About this product*", about);
+  if (!cp.descriptionHtml && cp.features.length) {
     lines.push("", "✨ *Key Features*");
     cp.features.forEach((f) => lines.push(`   ✔️ ${f}`));
   }
+  // WhatsApp text can't carry photos or formatting — the public page shows both.
+  if (cp.publicUrl) lines.push("", "🖼️ *View photos & full details:*", cp.publicUrl);
   lines.push(
     "",
     DIVIDER,
@@ -77,3 +97,36 @@ export const getProductWhatsAppUrl = (cp: CustomerProduct) =>
 /** Kept in sync with backend productShare.service.js#productShareFileBase. */
 export const productShareFileName = (cp: CustomerProduct) =>
   `${cp.name.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "Product"}_Madhuram-Motors.pdf`;
+
+const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** "Copy Details" as HTML — pastes with headings, bold, lists, links and images into email, Docs,
+ *  Word etc. Description images are absolute public URLs, so they load wherever it is pasted. */
+export const buildProductDetailsHtml = (cp: CustomerProduct): string => {
+  const parts = [`<h2>${escapeHtml(cp.name)}</h2>`];
+  if (cp.sellingPrice !== null) parts.push(`<p><strong>Price: ${escapeHtml(formatSharePrice(cp.sellingPrice))}</strong></p>`);
+  if (cp.descriptionHtml) {
+    parts.push(toDisplayHtml(cp.descriptionHtml));
+  } else {
+    if (cp.description) cp.description.split("\n").forEach((line) => parts.push(`<p>${escapeHtml(line)}</p>`));
+    if (cp.features.length) parts.push(`<ul>${cp.features.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}</ul>`);
+  }
+  if (cp.publicUrl) parts.push(`<p>Photos &amp; full details: <a href="${escapeHtml(cp.publicUrl)}">${escapeHtml(cp.publicUrl)}</a></p>`);
+  parts.push(`<p><em>${escapeHtml(SHARE_COMPANY_NAME)} — ${escapeHtml(SHARE_TAGLINE)}</em></p>`);
+  return parts.join("");
+};
+
+/** Copies rich HTML where the browser supports it (with the WhatsApp-style text as the plain fallback),
+ *  otherwise plain text only. */
+export const copyRichText = async (html: string, text: string) => {
+  if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        "text/html": new Blob([html], { type: "text/html" }),
+        "text/plain": new Blob([text], { type: "text/plain" }),
+      }),
+    ]);
+    return;
+  }
+  await navigator.clipboard.writeText(text);
+};

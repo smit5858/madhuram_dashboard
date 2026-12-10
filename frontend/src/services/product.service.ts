@@ -14,11 +14,18 @@ export interface ProductImageRef {
 export interface ProductData {
   id: number;
   name: string;
+  /** Plain text. For rich descriptions the backend derives it from descriptionHtml on save. */
   description: string | null;
+  /** Sanitized rich description (editor HTML). Null for products saved before the editor existed. */
+  descriptionHtml?: string | null;
   productType: ProductType;
   isActive: boolean;
   /** false for products quick-added from the Sells form without "Save as New Product". */
   isMasterProduct: boolean;
+  /** Whether the customer-facing public page (/p/<shareKey>) is live. */
+  isPublished?: boolean;
+  /** Public page key — only set while published. */
+  shareKey?: string | null;
   /** Product photos (up to MAX_PRODUCT_IMAGES), cover first. */
   images?: ProductImageRef[];
   /** Whether at least one product photo has been uploaded. */
@@ -115,6 +122,8 @@ export interface CreateUnitInput {
 export interface CreateProductPayload {
   name: string;
   description?: string;
+  /** Rich description from the editor — sanitized server-side, which also derives `description`. */
+  descriptionHtml?: string;
   productType: ProductType;
   // NON_SERIAL
   quantity?: number;
@@ -133,6 +142,8 @@ export interface CreateProductPayload {
 export interface UpdateProductPayload {
   name?: string;
   description?: string;
+  /** Rich description — "" clears it. Takes precedence over `description`. */
+  descriptionHtml?: string;
   isActive?: boolean;
   /** SERIALIZED: applied to every unit still in stock (AVAILABLE). NON_SERIAL / HARDWARE_ORDER_BASED: sets the Stock row's price. */
   purchasePrice?: number | null;
@@ -199,6 +210,20 @@ const setProductCoverImage = (productId: number, imageId: number, base: ProductA
 const deleteProductImage = (productId: number, imageId: number, base: ProductApiBase = "/products") =>
   httpService.delete<ProductImagesResponse>(`${base}/${productId}/images/${imageId}`);
 
+/** Image inserted into the rich description editor (JPEG/PNG blob). Returns its API-relative public
+ *  path (/public/product-media/<key>) — render it with toAbsoluteApiUrl. */
+const uploadDescriptionImage = (image: Blob, base: ProductApiBase = "/products") =>
+  httpService.post<{ success: boolean; message: string; data: { mediaKey: string; path: string } }>(`${base}/description-media`, image, {
+    headers: { "Content-Type": image.type || "image/jpeg" },
+  });
+
+/** Turns the public (no-login) product page on or off. */
+const setProductPublished = (productId: number, isPublished: boolean, base: ProductApiBase = "/products") =>
+  httpService.put<{ success: boolean; message: string; data: { isPublished: boolean; shareKey: string | null } }>(
+    `${base}/${productId}/publish`,
+    { isPublished }
+  );
+
 /** Products_Export_2026-11-18.xlsx — kept in sync with backend productExport.service.js#productExportFileBase. */
 export const productExportFileName = (format: ProductExportFormat) => {
   const now = new Date();
@@ -213,6 +238,8 @@ export default {
   uploadProductImage,
   setProductCoverImage,
   deleteProductImage,
+  uploadDescriptionImage,
+  setProductPublished,
   getProducts,
   getProductById,
   createProduct,

@@ -29,6 +29,10 @@ import FormikPhoneInput from "@/shared/components/formik-fields/FormikPhoneInput
 import ExportDropdown from "@/shared/components/ExportDropdown";
 import ProductShareModal from "@/pages/products/components/ProductShareModal";
 import ProductImageUpload from "@/pages/products/components/ProductImageUpload";
+import ProductDescriptionField from "@/pages/products/components/ProductDescriptionField";
+import ProductPreviewModal from "@/pages/products/components/ProductPreviewModal";
+import RichTextContent from "@/shared/components/richText/RichTextContent";
+import { productDescriptionHtml } from "@/shared/utils/richText";
 import productService, {
   productExportFileName,
   type ProductData,
@@ -75,7 +79,10 @@ interface UnitRowValues {
 
 interface ProductFormValues {
   name: string;
+  /** Plain text of the rich description — only used for length validation. */
   description: string;
+  /** Rich description (editor HTML) — what is saved. */
+  descriptionHtml: string;
   productType: ProductType | "";
   isActive: boolean;
   quantity: number | "";
@@ -93,6 +100,7 @@ const EMPTY_UNIT_ROW: UnitRowValues = { serialNumber: "" };
 const EMPTY_FORM_VALUES: ProductFormValues = {
   name: "",
   description: "",
+  descriptionHtml: "",
   productType: "",
   isActive: true,
   quantity: "",
@@ -1191,6 +1199,8 @@ const Products = () => {
   const [detailProductId, setDetailProductId] = useState<number | null>(null);
   // Share → customer catalogue card modal (see ProductShareModal); null when closed.
   const [shareProduct, setShareProduct] = useState<ProductData | null>(null);
+  // Customer preview of the product form's current (unsaved) values.
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [unitSearchQuery, setUnitSearchQuery] = useState("");
   const [editingSerialUnit, setEditingSerialUnit] = useState<SerialUnitDetail | null>(null);
   const [reviewSerialSaleId, setReviewSerialSaleId] = useState<number | null>(null);
@@ -1272,6 +1282,7 @@ const Products = () => {
   };
   const closeFormModal = () => {
     setIsFormModalOpen(false);
+    setIsPreviewOpen(false);
     setSelectedProduct(null);
   };
   const openDetailModal = (product: ProductData) => setDetailProductId(product.id);
@@ -1312,7 +1323,8 @@ const Products = () => {
     if (selectedProduct) {
       const updatePayload: UpdateProductPayload = {
         name: values.name.trim(),
-        description: values.description.trim() || undefined,
+        // Always sent ("" clears it) — the backend sanitizes it and derives the plain-text description.
+        descriptionHtml: values.descriptionHtml,
         isActive: values.isActive,
       };
       if (selectedProduct.productType === "SERIALIZED") {
@@ -1350,7 +1362,7 @@ const Products = () => {
 
     const basePayload = {
       name: values.name.trim(),
-      description: values.description.trim() || undefined,
+      descriptionHtml: values.descriptionHtml || undefined,
       productType: values.productType as ProductType,
     };
 
@@ -1818,6 +1830,7 @@ const Products = () => {
                       ...EMPTY_FORM_VALUES,
                       name: selectedProduct.name || "",
                       description: selectedProduct.description || "",
+                      descriptionHtml: productDescriptionHtml(selectedProduct),
                       productType: selectedProduct.productType,
                       isActive: selectedProduct.isActive ?? true,
                       quantity: selectedProduct.currentStock ?? "",
@@ -1835,7 +1848,7 @@ const Products = () => {
                 <>
                   <Form className="mt-5 space-y-4">
                     <Field name="name" label="Product Name *" placeholder="e.g. THINKCAR Diagnostic Tool" component={FormikInput} />
-                    <Field name="description" label="Description" placeholder="Optional details about this product" multiline component={FormikInput} />
+                    <ProductDescriptionField key={selectedProduct?.id ?? "new"} />
 
                     {/* Photo is saved immediately (its own upload request), independent of this form's Save. */}
                     {selectedProduct ? (
@@ -2145,6 +2158,13 @@ const Products = () => {
                     <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
                       <button
                         type="button"
+                        onClick={() => setIsPreviewOpen(true)}
+                        className="mr-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-[#3d6fe0] hover:bg-slate-50 transition"
+                      >
+                        <Eye className="h-3.5 w-3.5" /> Preview
+                      </button>
+                      <button
+                        type="button"
                         onClick={closeFormModal}
                         className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition"
                       >
@@ -2159,6 +2179,19 @@ const Products = () => {
                       </button>
                     </div>
                   </Form>
+
+                  {isPreviewOpen && (
+                    <ProductPreviewModal
+                      product={{
+                        name: values.name.trim(),
+                        sellingPrice: values.sellingPrice !== "" && Number(values.sellingPrice) > 0 ? Number(values.sellingPrice) : null,
+                        descriptionHtml: values.descriptionHtml || null,
+                      }}
+                      productId={selectedProduct?.id}
+                      images={selectedProduct?.images}
+                      onClose={() => setIsPreviewOpen(false)}
+                    />
+                  )}
 
                   <QuickAddDealerModal
                     key={dealerQuickAdd.open ? `open-${dealerQuickAdd.mode}-${dealerQuickAdd.target}-${dealerQuickAdd.dealerId ?? "new"}` : "closed"}
@@ -2210,9 +2243,20 @@ const Products = () => {
                       )}
                     </div>
                   </div>
-                  <button type="button" onClick={closeDetailModal} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition">
-                    <XCircle className="h-5 w-5" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    {detailProduct.isActive && (
+                      <button
+                        type="button"
+                        onClick={() => setShareProduct(detailProduct)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 transition"
+                      >
+                        <Share2 className="h-3.5 w-3.5" /> Share
+                      </button>
+                    )}
+                    <button type="button" onClick={closeDetailModal} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition">
+                      <XCircle className="h-5 w-5" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="mt-5 space-y-4 text-xs">
@@ -2233,9 +2277,12 @@ const Products = () => {
                         <Tag className="h-3 w-3" /> Description
                       </span>
                       {/* Long descriptions scroll inside their own box instead of stretching the modal. */}
-                      <p className="mt-0.5 max-h-40 overflow-y-auto whitespace-pre-line wrap-break-word text-slate-800 font-medium">
-                        {detailProduct.description || "No description provided"}
-                      </p>
+                      <RichTextContent
+                        html={detailProduct.descriptionHtml}
+                        text={detailProduct.description}
+                        emptyText="No description provided"
+                        className="mt-1 max-h-72 overflow-y-auto text-xs"
+                      />
                     </div>
                     <div>
                       <span className="text-slate-400 font-medium block">Created On</span>
@@ -2523,6 +2570,7 @@ const Products = () => {
           product={shareProduct}
           canEditImage={pagePermission.canUpdate}
           onImageChange={(images) => setShareProduct((p) => (p ? { ...p, images, hasImage: images.length > 0 } : p))}
+          onPublishChange={(state) => setShareProduct((p) => (p ? { ...p, ...state } : p))}
           onClose={() => setShareProduct(null)}
         />
       )}

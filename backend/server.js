@@ -48,6 +48,7 @@ const projects = require("./routes/project.routes");
 const tasks = require("./routes/task.routes");
 const afterServices = require("./routes/afterService.routes");
 const complaints = require("./routes/complaint.routes");
+const publicRoutes = require("./routes/public.routes");
 
 app.get("/", (req, res) => res.send("API running"));
 app.use("/auth", auth);
@@ -77,6 +78,8 @@ app.use("/projects", projects);
 app.use("/tasks", tasks);
 app.use("/after-services", afterServices);
 app.use("/complaints", complaints);
+// No login: customer-facing public product pages (only published products).
+app.use("/public", publicRoutes);
 
 
 const PORT = process.env.PORT || 3000;
@@ -882,6 +885,8 @@ sequelize
     await ensureOtherProductSeeded();
     // Moves photos from the old file-based storage (uploads/products) into product_images.
     await require("./services/productImage.service").migrateLegacyProductImageFiles();
+    // Drops description images uploaded in the editor but never saved with a product.
+    await require("./services/productDescription.service").cleanupOrphanProductMedia();
 
     // Initialize Socket.io after DB is ready
     initSocket(httpServer);

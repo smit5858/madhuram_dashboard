@@ -7,8 +7,10 @@ const { Route, UserPermission } = require("../models");
 //
 // Access is granted per-user only (Settings → Route Setting) — there is no role-based
 // permission fallback. Absence of a UserPermission row for a route means no access.
+// `action` may also be a list — then ANY of those actions on ANY of the paths is enough (e.g. the
+// product description image upload, used while creating or while editing).
 module.exports = (routePaths, action = "read") => {
-  const actionKey = `can${action.charAt(0).toUpperCase()}${action.slice(1)}`;
+  const actionKeys = (Array.isArray(action) ? action : [action]).map((a) => `can${a.charAt(0).toUpperCase()}${a.slice(1)}`);
   return async (req, res, next) => {
     try {
       const user = req.user;
@@ -25,7 +27,7 @@ module.exports = (routePaths, action = "read") => {
         if (!route) continue;
 
         const userPermission = await UserPermission.findOne({ where: { userId: user.id, routeId: route.id } });
-        if (userPermission && userPermission[actionKey]) return next();
+        if (userPermission && actionKeys.some((key) => userPermission[key])) return next();
       }
 
       return res.status(403).json({ success: false, message: "Insufficient permissions" });

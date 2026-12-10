@@ -7,6 +7,7 @@ const CourierCompany = require("./courierCompany.model");
 const CourierCharge = require("./courierCharge.model");
 const Product = require("./product.model");
 const ProductImage = require("./productImage.model");
+const ProductMedia = require("./productMedia.model");
 const Stock = require("./stock.model");
 const StockMovement = require("./stockMovement.model");
 const Customer = require("./customer.model");
@@ -75,6 +76,11 @@ Stock.belongsTo(Product, { foreignKey: "productId" });
 // Product ↔ ProductImage (one-to-many: up to 4 photos stored in the DB, lowest sortOrder = cover)
 Product.hasMany(ProductImage, { foreignKey: "productId", as: "images", onDelete: "CASCADE" });
 ProductImage.belongsTo(Product, { foreignKey: "productId" });
+
+// Product ↔ ProductMedia (images embedded in the rich description; productId stays null until a
+// description that uses the image is saved — see productMedia.model.js)
+Product.hasMany(ProductMedia, { foreignKey: "productId", as: "descriptionMedia", onDelete: "CASCADE" });
+ProductMedia.belongsTo(Product, { foreignKey: "productId" });
 
 // Product ↔ StockMovement (one-to-many: audit trail)
 Product.hasMany(StockMovement, { foreignKey: "productId" });
@@ -319,6 +325,7 @@ module.exports = {
   Customer,
   Product,
   ProductImage,
+  ProductMedia,
   Stock,
   StockMovement,
   Sale,

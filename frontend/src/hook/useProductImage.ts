@@ -44,6 +44,7 @@ export const useProductImages = (productId: number, images: ProductImageRef[] | 
   const results = useQueries({ queries: (images ?? []).map((img) => imageQuery(productId, img.id, base)) });
   return {
     blobs: results.map((r) => r.data?.blob).filter((b): b is Blob => !!b),
+    urls: results.map((r) => r.data?.url).filter((u): u is string => !!u),
     isLoading: results.some((r) => r.isLoading),
   };
 };

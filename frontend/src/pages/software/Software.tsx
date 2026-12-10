@@ -8,6 +8,8 @@ import { useDebounce } from "@/hook/useDebounce";
 import { type RootState } from "../../store/store";
 import FormikInput from "@/shared/components/formik-fields/FormikInput";
 import ProductShareModal from "@/pages/products/components/ProductShareModal";
+import ProductDescriptionField from "@/pages/products/components/ProductDescriptionField";
+import { productDescriptionHtml } from "@/shared/utils/richText";
 import type { ProductData } from "../../services/product.service";
 import softwareService, { type SoftwareFilters, type UpdateSoftwarePayload } from "../../services/software.service";
 import { softwareFormSchema } from "@/validation/product.validation";
@@ -19,7 +21,10 @@ interface ApiErrorLike {
 
 interface SoftwareFormValues {
   name: string;
+  /** Plain text of the rich description — only used for length validation. */
   description: string;
+  /** Rich description (editor HTML) — what is saved. */
+  descriptionHtml: string;
   isActive: boolean;
   purchasePrice: number | "";
   sellingPrice: number | "";
@@ -33,6 +38,7 @@ interface FilterValues {
 const EMPTY_FORM_VALUES: SoftwareFormValues = {
   name: "",
   description: "",
+  descriptionHtml: "",
   isActive: true,
   purchasePrice: "",
   sellingPrice: "",
@@ -167,16 +173,16 @@ const Software = () => {
   const handleSubmit = (values: SoftwareFormValues, helpers: FormikHelpers<SoftwareFormValues>) => {
     const payload = {
       name: values.name.trim(),
-      description: values.description.trim() || undefined,
       purchasePrice: toAmount(values.purchasePrice),
       sellingPrice: toAmount(values.sellingPrice),
     };
     const onSettled = () => helpers.setSubmitting(false);
 
     if (selected) {
-      updateMutation.mutate({ id: selected.id, data: { ...payload, isActive: values.isActive } }, { onSettled });
+      // Always sent on edit ("" clears it); the backend sanitizes it and derives the plain-text description.
+      updateMutation.mutate({ id: selected.id, data: { ...payload, descriptionHtml: values.descriptionHtml, isActive: values.isActive } }, { onSettled });
     } else {
-      createMutation.mutate(payload, { onSettled });
+      createMutation.mutate({ ...payload, descriptionHtml: values.descriptionHtml || undefined }, { onSettled });
     }
   };
 
@@ -409,6 +415,7 @@ const Software = () => {
           apiBase="/software"
           canEditImage={pagePermission.canUpdate}
           onImageChange={(images) => setShareItem((p) => (p ? { ...p, images, hasImage: images.length > 0 } : p))}
+          onPublishChange={(state) => setShareItem((p) => (p ? { ...p, ...state } : p))}
           onClose={() => setShareItem(null)}
         />
       )}
@@ -421,7 +428,7 @@ const Software = () => {
             if (e.target === e.currentTarget) closeFormModal();
           }}
         >
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
+          <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
               <h3 className="text-lg font-bold text-slate-900">{selected ? "Edit Software" : "Add New Software"}</h3>
               <button
@@ -439,6 +446,7 @@ const Software = () => {
                   ? {
                       name: selected.name || "",
                       description: selected.description || "",
+                      descriptionHtml: productDescriptionHtml(selected),
                       isActive: selected.isActive ?? true,
                       purchasePrice: selected.purchasePrice ?? "",
                       sellingPrice: selected.sellingPrice ?? "",
@@ -452,7 +460,7 @@ const Software = () => {
               {({ values, setFieldValue, isSubmitting }) => (
                 <Form className="mt-5 space-y-4">
                   <Field name="name" label="Software Name *" placeholder="e.g. Diagnostic Software License" component={FormikInput} />
-                  <Field name="description" label="Description" placeholder="Optional details" multiline component={FormikInput} />
+                  <ProductDescriptionField key={selected?.id ?? "new"} apiBase="/software" />
                   <div className="grid grid-cols-2 gap-3">
                     <Field name="purchasePrice" type="number" label="Purchase Price" placeholder="0.00" component={FormikInput} />
                     <Field name="sellingPrice" type="number" label="Selling Price" placeholder="0.00" component={FormikInput} />

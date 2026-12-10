@@ -14,6 +14,8 @@ export interface SoftwareFilters {
 export interface SoftwarePayload {
   name: string;
   description?: string;
+  /** Rich description (editor HTML) — sanitized server-side, which also derives `description`. "" clears it. */
+  descriptionHtml?: string;
   purchasePrice?: number | null;
   sellingPrice?: number | null;
 }

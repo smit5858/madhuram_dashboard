@@ -34,6 +34,7 @@ const AfterServiceForm = lazy(() => import('../pages/afterServices/AfterServiceF
 const AfterServiceDetail = lazy(() => import('../pages/afterServices/AfterServiceDetail'));
 const Complaints = lazy(() => import('../pages/complaints/Complaints'));
 const Forbidden = lazy(() => import('../pages/error/Forbidden'));
+const PublicProduct = lazy(() => import('../pages/public/PublicProduct'));
 const LoadingFallback = lazy(() => import('../pages/loadingfallback/LoadingFallback'));
 
 
@@ -440,8 +441,17 @@ const routesConfig = [
           </AuthGuard>
         ) 
       },
-      { 
-        path: Routing.Error, 
+      {
+        // Public — no AuthGuard/PermissionGuard/MainLayout: customers open shared product links.
+        path: Routing.PublicProduct,
+        element: (
+          <Suspense fallback={<LoadingFallback />}>
+            <PublicProduct />
+          </Suspense>
+        )
+      },
+      {
+        path: Routing.Error,
         element: (
           <Suspense fallback={<LoadingFallback />}>
             <Error />

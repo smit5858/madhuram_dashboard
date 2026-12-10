@@ -6,6 +6,7 @@ const { STOCK_TRACKED_TYPES } = inventoryService;
 const { exportProducts: exportProductFile } = require("../services/productExport.service");
 const { generateProductSharePdf } = require("../services/productShare.service");
 const productImageService = require("../services/productImage.service");
+const productDescriptionService = require("../services/productDescription.service");
 
 const VALID_PRODUCT_TYPES = ["NON_SERIAL", "SERIALIZED", "SOFTWARE", "HARDWARE_ORDER_BASED"];
 
@@ -72,9 +73,12 @@ const serializeProduct = (p, serialCounts, latestSerialPrices = {}, imagesByProd
     id: p.id,
     name: p.name,
     description: p.description,
+    descriptionHtml: p.descriptionHtml ?? null,
     productType: p.productType,
     isActive: p.isActive,
     isMasterProduct: p.isMasterProduct,
+    isPublished: !!p.isPublished,
+    shareKey: p.isPublished ? p.shareKey : null,
     images,
     hasImage: images.length > 0,
     createdAt: p.createdAt,
@@ -337,6 +341,200 @@ exports.deleteProductImage = async (req, res) => {
   }
 };
 
+// POST /products/description-media — raw JPEG/PNG body (see routes: rawImageBody). An image inserted
+// into the rich description editor; returns its public path (/public/product-media/<key>), which the
+// editor embeds. Not tied to a product yet — linked when the description is saved.
+exports.uploadDescriptionMedia = async (req, res) => {
+  try {
+    const data = await productDescriptionService.addDescriptionMedia(req.body, req.user && req.user.id);
+    return res.status(201).json({ success: true, message: "Image uploaded", data });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+};
+
+// PUT /products/:id/publish { isPublished: boolean } — turns the customer-facing public page on or
+// off. Only active products can be published; the share key is created on first publish and kept
+// afterwards, so re-publishing restores the same link.
+exports.setProductPublished = async (req, res) => {
+  try {
+    const { isPublished } = req.body || {};
+    if (typeof isPublished !== "boolean") {
+      return res.status(400).json({ success: false, message: "isPublished must be true or false" });
+    }
+    const product = await Product.findByPk(req.params.id);
+    if (!product) {
+      return res.status(404).json({ success: false, message: "Product not found" });
+    }
+    if (isPublished && (!product.isActive || !product.isMasterProduct)) {
+      return res.status(400).json({ success: false, message: "Only active catalogue products can be published" });
+    }
+
+    product.isPublished = isPublished;
+    if (isPublished && !product.shareKey) product.shareKey = productDescriptionService.generateShareKey();
+    await product.save();
+
+    return res.status(200).json({
+      success: true,
+      message: isPublished ? "Public product page published" : "Public product page unpublished",
+      data: { isPublished: product.isPublished, shareKey: product.isPublished ? product.shareKey : null },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// ---------------------------------------------------------------------------------------------
+// Public (no login) — the customer-facing product page. A product is only visible while it is
+// active, a catalogue product, and published; everything else answers 404 so unpublished products
+// can't be told apart from missing ones.
+// ---------------------------------------------------------------------------------------------
+
+const findPublishedProduct = (shareKey, options = {}) =>
+  typeof shareKey === "string" && /^[A-Za-z0-9_-]{8,32}$/.test(shareKey)
+    ? Product.findOne({ where: { shareKey, isPublished: true, isActive: true, isMasterProduct: true }, ...options })
+    : null;
+
+// GET /public/products/:shareKey — explicit WHITELIST: name, formatted description, selling price and
+// photo refs only. Purchase price, dealer, stock counts and serial numbers are never included.
+exports.getPublicProduct = async (req, res) => {
+  try {
+    const product = await findPublishedProduct(req.params.shareKey, { include: { model: Stock } });
+    if (!product) {
+      return res.status(404).json({ success: false, message: "This product is not available" });
+    }
+
+    const latestSerialPrices = product.productType === "SERIALIZED" ? await getLatestSerialPricesForProducts([product.id]) : {};
+    const { sellingPrice } = serializeProduct(product, {}, latestSerialPrices);
+    const price = sellingPrice !== null && sellingPrice !== undefined ? Number(sellingPrice) : null;
+    // Re-sanitized on read as well, in case a row was changed outside the API.
+    const { html } = productDescriptionService.sanitizeDescriptionHtml(product.descriptionHtml);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        shareKey: product.shareKey,
+        name: product.name,
+        descriptionHtml: html,
+        // Only for products saved before the rich editor existed (rendered as plain text).
+        description: html ? null : product.description || null,
+        sellingPrice: price !== null && Number.isFinite(price) && price > 0 ? price : null,
+        images: await productImageService.listProductImages(product.id),
+        updatedAt: product.updatedAt,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: "Could not load this product" });
+  }
+};
+
+// Public addresses used inside the link-preview page below. A reverse proxy may mount this API under a
+// path (e.g. https://example.com/api) that the server can't see, so set PUBLIC_API_URL in production;
+// otherwise they're rebuilt from the (forwarded) request host. PUBLIC_APP_URL is the dashboard's own
+// address (defaults to the same host, which is right when the dashboard is served at its root).
+const firstHeader = (req, name) => (req.get(name) || "").split(",")[0].trim();
+const requestOrigin = (req) => `${firstHeader(req, "x-forwarded-proto") || req.protocol}://${firstHeader(req, "x-forwarded-host") || req.get("host")}`;
+const publicApiBase = (req) =>
+  (process.env.PUBLIC_API_URL || `${requestOrigin(req)}${firstHeader(req, "x-forwarded-prefix")}`).replace(/\/+$/, "");
+const publicAppBase = (req) => (process.env.PUBLIC_APP_URL || requestOrigin(req)).replace(/\/+$/, "");
+
+const escapeAttr = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+const slugify = (name) => String(name || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+const formatInr = (n) => `₹${Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+
+// GET /public/p/:shareKey(/:slug) — the link put in WhatsApp messages. WhatsApp (and other apps) read
+// its Open Graph tags to show a preview card with the product's cover PHOTO, name and price — the only
+// way an image appears with a text share. People opening it are sent on to the dashboard's public
+// product page (/p/:shareKey), which shows every photo and the formatted description.
+exports.getPublicProductLinkPreview = async (req, res) => {
+  const key = req.params.shareKey;
+  const pageUrl = `${publicAppBase(req)}/p/${encodeURIComponent(key)}`;
+  try {
+    const product = await findPublishedProduct(key, { include: { model: Stock } });
+    let meta = "";
+    let title = "Madhuram Motors";
+    if (product) {
+      const latestSerialPrices = product.productType === "SERIALIZED" ? await getLatestSerialPricesForProducts([product.id]) : {};
+      const { sellingPrice } = serializeProduct(product, {}, latestSerialPrices);
+      const price = Number(sellingPrice);
+      const [cover] = await productImageService.listProductImages(product.id);
+      const summary = (product.description || "").replace(/\s+/g, " ").trim();
+      const description = [price > 0 ? formatInr(price) : null, summary.length > 160 ? `${summary.slice(0, 157)}…` : summary]
+        .filter(Boolean)
+        .join(" · ");
+      title = `${product.name} — Madhuram Motors`;
+      const fullPageUrl = `${pageUrl}/${slugify(product.name)}`;
+      const tags = [
+        ["og:type", "product"],
+        ["og:site_name", "Madhuram Motors"],
+        ["og:title", product.name],
+        ["og:description", description || "Car Diagnostic Solution"],
+        ["og:url", fullPageUrl],
+      ];
+      if (cover) {
+        tags.push(["og:image", `${publicApiBase(req)}/public/products/${encodeURIComponent(key)}/images/${cover.id}`]);
+      }
+      meta = tags.map(([p, c]) => `<meta property="${p}" content="${escapeAttr(c)}">`).join("\n");
+      meta += `\n<meta name="twitter:card" content="${cover ? "summary_large_image" : "summary"}">`;
+      meta += `\n<meta name="description" content="${escapeAttr(description)}">`;
+    }
+    const target = escapeAttr(pageUrl);
+    res.status(product ? 200 : 404);
+    res.set("Content-Type", "text/html; charset=utf-8");
+    // Short cache so a preview refreshes after the product changes, without hammering the DB.
+    res.set("Cache-Control", "public, max-age=300");
+    return res.send(`<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeAttr(title)}</title>
+${meta}
+<meta http-equiv="refresh" content="0;url=${target}">
+</head><body>
+<p><a href="${target}">View product</a></p>
+</body></html>`);
+  } catch (err) {
+    return res.redirect(302, pageUrl);
+  }
+};
+
+const sendImage = (res, image, cacheControl) => {
+  res.set("Content-Type", image.mimeType);
+  res.set("X-Content-Type-Options", "nosniff");
+  res.set("Cache-Control", cacheControl);
+  return res.send(image.data);
+};
+
+// GET /public/products/:shareKey/images/:imageId — a gallery photo of a published product.
+// Cached only briefly, so unpublishing takes effect quickly.
+exports.getPublicProductImage = async (req, res) => {
+  try {
+    const product = await findPublishedProduct(req.params.shareKey, { attributes: ["id"] });
+    const image = product ? await productImageService.getProductImage(product.id, req.params.imageId) : null;
+    if (!image) {
+      return res.status(404).json({ success: false, message: "Photo not found" });
+    }
+    return sendImage(res, image, "public, max-age=3600");
+  } catch (err) {
+    return res.status(500).json({ success: false, message: "Could not load this photo" });
+  }
+};
+
+// GET /public/product-media/:mediaKey — an image embedded in a rich description. Shown in the
+// dashboard editor too, so it can't depend on the product being published; the 128-bit random key
+// is what keeps it private. Never modified (a new image gets a new key), so it caches forever.
+exports.getPublicDescriptionMedia = async (req, res) => {
+  try {
+    const media = await productDescriptionService.getDescriptionMedia(req.params.mediaKey);
+    if (!media) {
+      return res.status(404).json({ success: false, message: "Image not found" });
+    }
+    return sendImage(res, media, "public, max-age=31536000, immutable");
+  } catch (err) {
+    return res.status(500).json({ success: false, message: "Could not load this image" });
+  }
+};
+
 // GET /products/:id — SERIALIZED responses include the full per-unit list (§23): purchase
 // provenance plus, for SOLD units, sale-side info read through saleItem -> sale, never duplicated.
 exports.getProductById = async (req, res) => {
@@ -490,10 +688,24 @@ exports.createProduct = async (req, res) => {
       }
     }
 
+    // Rich (descriptionHtml) or legacy plain description — sanitized; throws a 400 on bad input.
+    const desc = productDescriptionService.prepareDescription({ description, descriptionHtml: req.body.descriptionHtml }) || {
+      description: null,
+      descriptionHtml: null,
+      mediaKeys: [],
+    };
+
     const product = await Product.create(
-      { name: name.trim(), description: description || null, productType: resolvedType, isMasterProduct: resolvedIsMaster },
+      {
+        name: name.trim(),
+        description: desc.description,
+        descriptionHtml: desc.descriptionHtml,
+        productType: resolvedType,
+        isMasterProduct: resolvedIsMaster,
+      },
       { transaction: t }
     );
+    await productDescriptionService.linkDescriptionMedia(product.id, desc.mediaKeys, { transaction: t });
 
     if (resolvedType === "SOFTWARE") {
       // No quantity concept — no StockMovement. The Stock row exists solely to hold the
@@ -644,7 +856,7 @@ exports.createProduct = async (req, res) => {
     if (err.name === "SequelizeUniqueConstraintError") {
       return res.status(409).json({ success: false, message: "Product or serial number already exists" });
     }
-    return res.status(500).json({ success: false, message: err.message });
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
 };
 
@@ -665,10 +877,16 @@ exports.updateProduct = async (req, res) => {
     // productType is intentionally not editable here — changing it after stock/orders
     // already exist against the product would leave inventory data inconsistent.
     if (name !== undefined) product.name = name.trim();
-    if (description !== undefined) product.description = description;
+    // Rich (descriptionHtml) or legacy plain description — sanitized; null when the body has neither.
+    const desc = productDescriptionService.prepareDescription({ description, descriptionHtml: req.body.descriptionHtml });
+    if (desc) {
+      product.description = desc.description;
+      product.descriptionHtml = desc.descriptionHtml;
+    }
     if (isActive !== undefined) product.isActive = isActive;
 
     await product.save({ transaction: t });
+    if (desc) await productDescriptionService.linkDescriptionMedia(product.id, desc.mediaKeys, { transaction: t });
 
     if (product.productType !== "SERIALIZED") {
       // NON_SERIAL, SOFTWARE, and HARDWARE_ORDER_BASED all carry a Stock row (see
@@ -791,7 +1009,7 @@ exports.updateProduct = async (req, res) => {
     });
   } catch (err) {
     if (!t.finished) await t.rollback();
-    return res.status(500).json({ success: false, message: err.message });
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message });
   }
 };
 

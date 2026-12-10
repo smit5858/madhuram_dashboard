@@ -14,7 +14,9 @@ const nameField = z
   .min(1, "Product name is required")
   .max(150, "Product name must be under 150 characters");
 
-const descriptionField = z.string().max(1000, "Description must be under 1000 characters").optional();
+// Visible text of the rich description (the HTML itself is validated/sanitized by the backend).
+// Kept in sync with backend services/productDescription.service.js#MAX_TEXT_LENGTH.
+const descriptionField = z.string().max(5000, "Description must be under 5000 characters").optional();
 
 const productTypeField = z.enum(PRODUCT_TYPES as [string, ...string[]], {
   error: "Select a valid product type",

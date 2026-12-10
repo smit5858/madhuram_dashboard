@@ -13,8 +13,29 @@ const Product = sequelize.define(
       type: DataTypes.STRING,
       allowNull: false,
     },
+    // Plain-text description. For products edited with the rich text editor this is DERIVED from
+    // descriptionHtml on save (services/productDescription.service.js) so search, the Excel export,
+    // the share PDF and the WhatsApp text keep working; older products only have this column.
     description: {
       type: DataTypes.TEXT,
+      allowNull: true,
+    },
+    // Rich description (sanitized HTML from the product form's editor). Null for products saved
+    // before the editor existed — those render `description` as plain text instead.
+    descriptionHtml: {
+      type: DataTypes.TEXT("medium"),
+      allowNull: true,
+    },
+    // Customer-facing public product page (/p/<shareKey>) is only served while this is true and the
+    // product is active. shareKey is random (never the numeric id) so the catalogue can't be walked,
+    // and is kept when unpublishing so re-publishing restores the same link.
+    isPublished: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+    shareKey: {
+      type: DataTypes.STRING(32),
       allowNull: true,
     },
     productType: {
@@ -46,6 +67,9 @@ const Product = sequelize.define(
   {
     tableName: "products",
     timestamps: true,
+    // Named (not inline column-level unique:true) so sync({alter:true}) recognizes this index on
+    // restart instead of adding a duplicate each time. NULLs (never published) are always distinct.
+    indexes: [{ name: "products_share_key_unique", unique: true, fields: ["shareKey"] }],
   }
 );
 

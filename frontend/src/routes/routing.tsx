@@ -28,6 +28,8 @@ export const Routing = {
     AfterServiceDetail: `/after-services/:id`,
     AfterServiceEdit: `/after-services/:id/edit`,
     Complaints: `/complaints`,
+    /** Public, no login — the customer-facing product page (the slug is cosmetic; shareKey decides). */
+    PublicProduct: `/p/:shareKey/:slug?`,
     Forbidden: `/forbidden`
 };
 
