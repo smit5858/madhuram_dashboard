@@ -1,7 +1,8 @@
 const { Op } = require("sequelize");
 const sequelize = require("../config/db");
 const { AfterService, AfterServiceFile, User } = require("../models");
-const { TITLE_MAX_LENGTH, DESCRIPTION_MAX_LENGTH, MAX_FILES_PER_ENTRY } = require("../config/afterService");
+const { TITLE_MAX_LENGTH, DESCRIPTION_MAX_LENGTH, MAX_FILES_PER_ENTRY, SHARE_LINK_EXPIRY, PUBLIC_API_URL } = require("../config/afterService");
+const { generateFileShareToken, verifyFileShareToken } = require("../helper/token");
 const { removeStagedFiles, validateStagedFiles, persistFiles, deleteStoredFile, serializeFile, streamFile } = require("../services/afterService.service");
 
 const errorResponse = (res, err) => res.status(err.statusCode || 500).json({ success: false, message: err.message });
@@ -208,6 +209,44 @@ exports.deleteFile = async (req, res) => {
 exports.downloadFile = async (req, res) => {
   try {
     const file = await findEntryFile(req.params.id, req.params.fileId);
+    if (!file) return res.status(404).json({ success: false, message: "File not found" });
+    return streamFile(res, file);
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
+// GET /after-services/:id/share-links — one public download link per file, for the WhatsApp message.
+// Links work without logging in (customers open them) and expire after SHARE_LINK_EXPIRY.
+exports.getShareLinks = async (req, res) => {
+  try {
+    const id = parseId(req.params.id);
+    const entry = id ? await AfterService.findByPk(id, { attributes: ["id"], include: [FILE_INCLUDE], order: FILE_ORDER }) : null;
+    if (!entry) return res.status(404).json({ success: false, message: NOT_FOUND });
+
+    const base = PUBLIC_API_URL || `${req.protocol}://${req.get("host")}`;
+    const data = entry.files.map((file) => {
+      const token = generateFileShareToken({ e: entry.id, f: file.id }, SHARE_LINK_EXPIRY);
+      return { fileId: file.id, url: `${base}/after-services/shared/${token}/${encodeURIComponent(file.originalName)}` };
+    });
+    return res.status(200).json({ success: true, data, meta: { expiresIn: SHARE_LINK_EXPIRY } });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
+// GET /after-services/shared/:token/:name — public (no login): the link a customer taps in WhatsApp.
+// The trailing file name is only there so the link reads nicely; the signed token decides the file.
+exports.downloadSharedFile = async (req, res) => {
+  let payload;
+  try {
+    payload = verifyFileShareToken(req.params.token);
+  } catch (err) {
+    const expired = err && err.name === "TokenExpiredError";
+    return res.status(expired ? 410 : 404).json({ success: false, message: expired ? "This download link has expired" : "File not found" });
+  }
+  try {
+    const file = await findEntryFile(payload.e, payload.f);
     if (!file) return res.status(404).json({ success: false, message: "File not found" });
     return streamFile(res, file);
   } catch (err) {

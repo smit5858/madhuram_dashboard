@@ -74,6 +74,15 @@ const uploadFile = (id: number, file: File, onProgress?: (percent: number) => vo
 
 const deleteFile = (id: number, fileId: number) => httpService.delete<MessageResponse>(`/after-services/${id}/files/${fileId}`);
 
+export interface AfterServiceShareLink {
+  fileId: number;
+  url: string;
+}
+
+/** Public, expiring download links (one per file) to put in the WhatsApp message — any type, any size. */
+const getShareLinks = (id: number) =>
+  httpService.get<{ success: boolean; data: AfterServiceShareLink[]; meta: { expiresIn: string } }>(`/after-services/${id}/share-links`);
+
 const downloadFile = (id: number, fileId: number) =>
   httpService.get<Blob>(`/after-services/${id}/files/${fileId}/download`, { responseType: "blob" });
 
@@ -86,4 +95,5 @@ export default {
   uploadFile,
   deleteFile,
   downloadFile,
+  getShareLinks,
 };

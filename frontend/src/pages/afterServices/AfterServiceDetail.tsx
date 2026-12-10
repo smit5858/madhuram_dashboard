@@ -7,7 +7,6 @@ import afterServiceService, { type AfterServiceFileData } from "@/services/after
 import { formatDateTime } from "@/shared/utils/date";
 import { downloadBlob, getBlobErrorMessage } from "@/shared/utils/fileShare";
 import { formatFileSize } from "@/shared/constants/afterServiceFiles";
-import { isShareSheetFile } from "@/shared/utils/afterServiceShare";
 import { afterServiceEditPath, Routing } from "@/routes/routing";
 import FileTypeIcon from "./components/FileTypeIcon";
 import ConfirmActionModal from "./components/ConfirmActionModal";
@@ -93,7 +92,6 @@ const AfterServiceDetail = () => {
   }
 
   const files = entry.files;
-  const manualCount = files.filter((f) => !isShareSheetFile(f)).length;
 
   return (
     <div className="flex flex-col gap-6">
@@ -148,9 +146,9 @@ const AfterServiceDetail = () => {
 
       <div className="p-6 bg-white rounded-xl shadow-md">
         <h2 className="mb-1 text-sm font-bold text-slate-900">Files ({files.length})</h2>
-        {manualCount > 0 && (
-          <p className="mb-3 text-[11px] text-amber-700">
-            Files marked “attach by hand” (firmware, zip, Word/Excel) can't be shared from the browser — download them and attach in WhatsApp (📎 → Document).
+        {files.length > 0 && (
+          <p className="mb-3 text-[11px] text-slate-500">
+            Share sends photos as attachments and every other file as a download link in the message.
           </p>
         )}
         {files.length === 0 ? (
@@ -164,7 +162,6 @@ const AfterServiceDetail = () => {
                   <p className="truncate text-sm font-medium text-slate-800">{file.originalName}</p>
                   <p className="text-[11px] text-slate-500">
                     {formatFileSize(file.sizeBytes)}
-                    {!isShareSheetFile(file) && <span className="text-amber-700"> · attach by hand</span>}
                   </p>
                 </div>
                 {busyFileId === file.id ? (
