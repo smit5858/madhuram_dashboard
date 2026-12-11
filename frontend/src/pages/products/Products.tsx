@@ -498,8 +498,9 @@ const SerialUnitsInput = ({ units, onChange }: { units: UnitRowValues[]; onChang
 };
 
 /** Records a new purchase batch against an existing product, with its own purchase price/dealer/
- *  date — this is the only way to add units for every stock-tracked type (the Quantity field in
- *  Products edit is read-only). */
+ *  date — for SERIALIZED this is the only way to add units. For stock-tracked types, Products edit
+ *  can also directly correct the on-hand Quantity (e.g. a stock-take adjustment), but that doesn't
+ *  create a dated purchase batch or touch purchasePrice the way receiving stock does. */
 const ReceiveStockModal = ({
   product,
   dealers,
@@ -1347,10 +1348,15 @@ const Products = () => {
         if (selectedProduct.productType !== "SOFTWARE") {
           updatePayload.purchasePrice = values.purchasePrice === "" ? null : Number(values.purchasePrice);
           updatePayload.dealerId = values.dealerId === "" ? null : Number(values.dealerId);
-          // Quantity is no longer editable here — stock is only added via Restock.
-          // if (values.quantity !== "") {
-          //   updatePayload.quantity = Number(values.quantity);
-          // }
+          // Only stock-tracked types have a quantity; sent only when changed. The backend routes the
+          // difference through inventoryService.adjustStock (can't go below reserved pcs).
+          if (
+            STOCK_TRACKED_PRODUCT_TYPES.includes(selectedProduct.productType) &&
+            values.quantity !== "" &&
+            Number(values.quantity) !== selectedProduct.currentStock
+          ) {
+            updatePayload.quantity = Number(values.quantity);
+          }
         }
       }
       updateProductMutation.mutate(
@@ -2059,9 +2065,8 @@ const Products = () => {
                             type="number"
                             label="Quantity"
                             placeholder="0"
-                            // Stock changes only through Restock (dated purchase batch) — not a direct edit.
-                            readOnly
-                            className="bg-slate-100 cursor-not-allowed"
+                            // Direct correction (e.g. stock-take) — recorded as an ADJUSTMENT, not a
+                            // dated purchase batch; use Restock for new purchases.
                             component={FormikInput}
                           />
                           <Field name="purchasePrice" type="number" label="Purchase Price" placeholder="0.00" component={FormikInput} />
