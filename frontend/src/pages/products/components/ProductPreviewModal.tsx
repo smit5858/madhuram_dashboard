@@ -23,7 +23,7 @@ const ProductPreviewModal = ({ product, productId, images, apiBase = "/products"
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[94vh] w-full max-w-2xl flex-col rounded-t-2xl bg-slate-100 shadow-2xl sm:rounded-2xl">
+      <div className="flex max-h-[94vh] w-full max-w-4xl flex-col rounded-t-2xl bg-[#f4f6fb] shadow-2xl sm:rounded-2xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
           <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
             <Eye className="h-4 w-4 text-[#3d6fe0]" /> Customer preview
