@@ -1,6 +1,7 @@
 const { Op } = require("sequelize");
 const sequelize = require("../config/db");
-const { Complaint, ComplaintAssignee, Customer, Product, User, Role, ActivityLog } = require("../models");
+const { Complaint, ComplaintAssignee, Customer, Product, ProductMedia, User, Role, ActivityLog } = require("../models");
+const richTextService = require("../services/productDescription.service");
 const { canViewAllRecords } = require("../helper/permissionScope");
 const { notify } = require("../services/notification.service");
 const { logActivity } = require("../services/activityLog.service");
@@ -54,6 +55,7 @@ const serializeComplaint = (row, assignees = []) => ({
   category: row.category,
   priority: row.priority,
   reason: row.reason,
+  reasonHtml: row.reasonHtml ?? null,
   assigneeIds: assignees.map((a) => a.id),
   assignees,
   status: row.status,
@@ -170,7 +172,7 @@ const readAssigneeIds = (body) => {
   return [...new Set(raw.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0))];
 };
 
-// Validates and normalizes the client-settable fields. Returns { error } or { data, assignees }.
+// Validates and normalizes the client-settable fields. Returns { error } or { data, assignees, reasonMediaKeys }.
 const parsePayload = async (body) => {
   const { customerId, customerName, customerPhone, productId, productName, category, priority, reason } = body || {};
 
@@ -200,7 +202,19 @@ const parsePayload = async (body) => {
   if (category && !CATEGORIES.includes(category)) return { error: `category must be one of ${CATEGORIES.join(", ")}` };
   if (priority && !PRIORITIES.includes(priority)) return { error: `priority must be one of ${PRIORITIES.join(", ")}` };
 
-  const reasonText = trimOrNull(reason);
+  // Rich reason (reasonHtml, sanitized — throws a 400 on bad input) → plain `reason` derived from it.
+  // Older callers send only plain `reason`, which clears the rich copy.
+  let reasonText;
+  let reasonHtml = null;
+  let reasonMediaKeys = [];
+  if (body && body.reasonHtml !== undefined) {
+    const rich = richTextService.sanitizeDescriptionHtml(body.reasonHtml);
+    reasonText = rich.text;
+    reasonHtml = rich.html;
+    reasonMediaKeys = rich.mediaKeys;
+  } else {
+    reasonText = trimOrNull(reason);
+  }
   if (!reasonText) return { error: "Reason is required" };
   if (reasonText.length > MAX_REASON_LENGTH) return { error: `Reason must be under ${MAX_REASON_LENGTH} characters` };
 
@@ -229,8 +243,10 @@ const parsePayload = async (body) => {
       category: category || "OTHER",
       priority: priority || "MEDIUM",
       reason: reasonText,
+      reasonHtml,
     },
     assignees,
+    reasonMediaKeys,
   };
 };
 
@@ -355,6 +371,18 @@ exports.searchProducts = async (req, res) => {
   }
 };
 
+// POST /complaints/description-media — raw JPEG/PNG body (see routes: rawImageBody). An image inserted
+// into the rich reason editor; returns its public path (/public/product-media/<key>), which the editor
+// embeds. Not tied to a complaint yet — linked when the complaint is saved (unlinked ones expire in a day).
+exports.uploadReasonMedia = async (req, res) => {
+  try {
+    const data = await richTextService.addDescriptionMedia(req.body, req.user && req.user.id);
+    return res.status(201).json({ success: true, message: "Image uploaded", data });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
 // GET /complaints/:id — includes the activity timeline.
 exports.getComplaintById = async (req, res) => {
   try {
@@ -386,6 +414,7 @@ exports.createComplaint = async (req, res) => {
       parsed.assignees.map((u) => ({ complaintId: complaint.id, userId: u.id })),
       { transaction: t }
     );
+    await richTextService.linkComplaintMedia(complaint.id, parsed.reasonMediaKeys, { transaction: t });
     await logActivity(
       { entityType: "COMPLAINT", entityId: complaint.id, action: "COMPLAINT_CREATED", actorId: req.user.id, newValue: namesOf(parsed.assignees) },
       t
@@ -459,6 +488,7 @@ exports.updateComplaint = async (req, res) => {
     }
 
     await complaint.update(parsed.data, { transaction: t });
+    await richTextService.linkComplaintMedia(complaint.id, parsed.reasonMediaKeys, { transaction: t });
     if (removedIds.length) {
       await ComplaintAssignee.destroy({ where: { complaintId: complaint.id, userId: { [Op.in]: removedIds } }, transaction: t });
     }
@@ -620,6 +650,7 @@ exports.deleteComplaint = async (req, res) => {
     await sequelize.transaction(async (t) => {
       await ActivityLog.destroy({ where: { entityType: "COMPLAINT", entityId: complaint.id }, transaction: t });
       await ComplaintAssignee.destroy({ where: { complaintId: complaint.id }, transaction: t });
+      await ProductMedia.destroy({ where: { complaintId: complaint.id }, transaction: t });
       await complaint.destroy({ transaction: t });
     });
     return res.status(200).json({ success: true, message: "Complaint deleted successfully" });

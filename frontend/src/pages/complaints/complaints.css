@@ -84,3 +84,17 @@
     transform: none;
   }
 }
+
+/* Images in a complaint's rich reason: height-capped in the drawer and the form editor so a tall
+   screenshot doesn't fill the panel (product descriptions are uncapped). Click opens full size. */
+.cmp-reason img,
+.cmp-reason .ql-editor img {
+  width: auto;
+  max-width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+}
+
+.cmp-reason-view img {
+  cursor: zoom-in;
+}

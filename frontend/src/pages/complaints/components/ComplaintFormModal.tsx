@@ -4,7 +4,6 @@ import { Field, Form, Formik } from "formik";
 import toast from "react-hot-toast";
 import { Check, MessageSquareWarning, Search as SearchIcon, X } from "lucide-react";
 import complaintService, { type ComplaintData, type CustomerLookup, type ProductLookup } from "@/services/complaint.service";
-import FormikInput from "@/shared/components/formik-fields/FormikInput";
 import FormikPhoneInput from "@/shared/components/formik-fields/FormikPhoneInput";
 import {
   COMPLAINT_CATEGORIES,
@@ -17,7 +16,9 @@ import {
 } from "@/shared/constants/complaint";
 import { complaintEntrySchema, type ComplaintEntryFormValues } from "@/validation/complaint.validation";
 import { formatPhoneDisplay, normalizePhoneDigits } from "@/shared/utils/phone";
+import { plainTextToHtml } from "@/shared/utils/richText";
 import LookupAutocomplete from "./LookupAutocomplete";
+import ComplaintReasonField from "./ComplaintReasonField";
 import { UserAvatar } from "./ComplaintBadges";
 
 interface ApiErrorLike {
@@ -56,6 +57,7 @@ const ComplaintFormModal = ({ complaint, onClose }: ComplaintFormModalProps) => 
     category: complaint?.category ?? "SOFTWARE_INSTALLATION",
     priority: complaint?.priority ?? "MEDIUM",
     reason: complaint?.reason ?? "",
+    reasonHtml: complaint?.reasonHtml || plainTextToHtml(complaint?.reason),
     assigneeIds: complaint?.assigneeIds ?? [],
   };
 
@@ -70,6 +72,7 @@ const ComplaintFormModal = ({ complaint, onClose }: ComplaintFormModalProps) => 
         category: values.category as ComplaintCategory,
         priority: values.priority as ComplaintPriority,
         reason: values.reason.trim(),
+        reasonHtml: values.reasonHtml,
         assigneeIds: values.assigneeIds,
       };
       return isEdit ? complaintService.updateComplaint(complaint!.id, payload) : complaintService.createComplaint(payload);
@@ -293,13 +296,7 @@ const ComplaintFormModal = ({ complaint, onClose }: ComplaintFormModalProps) => 
                     </div>
                   </div>
 
-                  <Field
-                    name="reason"
-                    label="Reason / details"
-                    placeholder="e.g. Customer needs ThinkDiag software installed on new laptop"
-                    multiline
-                    component={FormikInput}
-                  />
+                  <ComplaintReasonField error={showError("reason")} />
 
                   {/* Assignee */}
                   <div>

@@ -140,15 +140,24 @@ const linkDescriptionMedia = async (productId, mediaKeys, { transaction } = {}) 
   await ProductMedia.update({ productId }, { where: { mediaKey: { [Op.in]: mediaKeys }, productId: null }, transaction });
 };
 
+/** Claims not-yet-linked images used by a complaint's saved rich reason. */
+const linkComplaintMedia = async (complaintId, mediaKeys, { transaction } = {}) => {
+  if (!mediaKeys || mediaKeys.length === 0) return;
+  await ProductMedia.update(
+    { complaintId },
+    { where: { mediaKey: { [Op.in]: mediaKeys }, productId: null, complaintId: null }, transaction }
+  );
+};
+
 /** One description image including its binary, or null. */
 const getDescriptionMedia = (mediaKey) =>
   /^[a-f0-9]{32}$/i.test(mediaKey || "") ? ProductMedia.findOne({ where: { mediaKey: mediaKey.toLowerCase() } }) : null;
 
-/** Removes images uploaded in the editor but never saved with a product (form closed, image deleted before saving). */
+/** Removes images uploaded in the editor but never saved with a product or complaint (form closed, image deleted before saving). */
 const cleanupOrphanProductMedia = async () => {
   try {
     const removed = await ProductMedia.destroy({
-      where: { productId: null, createdAt: { [Op.lt]: new Date(Date.now() - ORPHAN_MEDIA_MAX_AGE_MS) } },
+      where: { productId: null, complaintId: null, createdAt: { [Op.lt]: new Date(Date.now() - ORPHAN_MEDIA_MAX_AGE_MS) } },
     });
     if (removed) logger.info(`Removed ${removed} unused product description image(s)`);
   } catch (err) {
@@ -166,6 +175,7 @@ module.exports = {
   prepareDescription,
   addDescriptionMedia,
   linkDescriptionMedia,
+  linkComplaintMedia,
   getDescriptionMedia,
   cleanupOrphanProductMedia,
   generateShareKey,

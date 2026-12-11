@@ -17,6 +17,7 @@ import {
 import { complaintStatusNoteSchema } from "@/validation/complaint.validation";
 import { formatDateTime } from "@/shared/utils/date";
 import { formatPhoneDisplay } from "@/shared/utils/phone";
+import RichTextContent from "@/shared/components/richText/RichTextContent";
 import { ComplaintCategoryIcon, ComplaintPriorityChip, ComplaintStatusBadge, UserAvatar } from "./ComplaintBadges";
 
 interface ApiErrorLike {
@@ -331,7 +332,15 @@ const ComplaintDrawer = ({ complaintId, canDelete, onEdit, onClose }: ComplaintD
 
               <div className="cmp-fade-up rounded-2xl border border-slate-100 p-4" style={{ animationDelay: "120ms" }}>
                 <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Reason</p>
-                <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{complaint.reason}</p>
+                {/* Clicking an image opens it full size in a new tab, so text in screenshots is readable. */}
+                <div
+                  onClick={(e) => {
+                    const target = e.target as HTMLElement;
+                    if (target instanceof HTMLImageElement && target.src) window.open(target.src, "_blank", "noopener,noreferrer");
+                  }}
+                >
+                  <RichTextContent html={complaint.reasonHtml} text={complaint.reason} className="cmp-reason cmp-reason-view text-sm leading-relaxed text-slate-700" />
+                </div>
                 {complaint.resolutionNote && (
                   <div className="mt-3 rounded-xl bg-emerald-50 p-3">
                     <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-600">Resolution</p>

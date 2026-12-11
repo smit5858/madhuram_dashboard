@@ -45,7 +45,12 @@ const Complaint = sequelize.define(
       allowNull: false,
       defaultValue: "MEDIUM",
     },
+    // Plain text — DERIVED from reasonHtml when the rich editor is used (search, list cards and
+    // notifications read this); older complaints only have this column.
     reason: { type: DataTypes.TEXT, allowNull: false },
+    // Rich reason (sanitized HTML from the complaint form's editor, may embed images stored in
+    // product_media — see services/productDescription.service.js). Null for plain-text complaints.
+    reasonHtml: { type: DataTypes.TEXT("medium"), allowNull: true },
 
     // The FIRST allocated employee — kept for older rows/reports only. The full allocation lives in
     // complaint_assignees (complaintAssignee.model.js), which is what every read uses. Nullable

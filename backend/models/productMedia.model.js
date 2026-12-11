@@ -26,6 +26,12 @@ const ProductMedia = sequelize.define(
       type: DataTypes.INTEGER,
       allowNull: true,
     },
+    // Set instead of productId when the image is embedded in a complaint's rich reason
+    // (complaints.reasonHtml) — the same store and public URL are reused for complaints.
+    complaintId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
     data: {
       type: DataTypes.BLOB("long"),
       allowNull: false,
@@ -47,7 +53,7 @@ const ProductMedia = sequelize.define(
     tableName: "product_media",
     timestamps: true,
     // Named unique index (not inline unique:true) — same sync({alter:true}) reason as product.model.js.
-    indexes: [{ name: "product_media_media_key_unique", unique: true, fields: ["mediaKey"] }, { fields: ["productId"] }],
+    indexes: [{ name: "product_media_media_key_unique", unique: true, fields: ["mediaKey"] }, { fields: ["productId"] }, { fields: ["complaintId"] }],
   }
 );
 

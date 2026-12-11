@@ -27,7 +27,10 @@ export type ComplaintEntryFormValues = {
   productName: string;
   category: string;
   priority: string;
+  /** Plain text of the rich reason (validated for length). */
   reason: string;
+  /** Rich reason HTML from the editor (what is saved). */
+  reasonHtml: string;
   assigneeIds: number[];
 };
 

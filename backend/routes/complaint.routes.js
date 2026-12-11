@@ -4,6 +4,8 @@ const authenticate = require("../middlewares/authenticate");
 const emitOnSuccess = require("../middlewares/emitOnSuccess");
 const authorize = require("../middlewares/authorize");
 const complaintController = require("../controllers/complaint.controller");
+const authorizeAny = require("../middlewares/authorizeAny");
+const rawImageBody = require("../middlewares/rawImageBody");
 
 // Realtime: emit these events after a write succeeds (see middlewares/emitOnSuccess.js).
 const realtime = emitOnSuccess("complaint", ["complaints:changed"]);
@@ -15,6 +17,9 @@ router.get("/stats", authenticate, authorize(ROUTE_PATH, "read"), complaintContr
 router.get("/lookups/users", authenticate, authorize(ROUTE_PATH, "read"), complaintController.getAssignableUsers);
 router.get("/lookups/customers", authenticate, authorize(ROUTE_PATH, "read"), complaintController.searchCustomers);
 router.get("/lookups/products", authenticate, authorize(ROUTE_PATH, "read"), complaintController.searchProducts);
+
+// Image inserted into the rich reason editor — allowed while logging or editing a complaint.
+router.post("/description-media", authenticate, authorizeAny([ROUTE_PATH], ["create", "update"]), rawImageBody, complaintController.uploadReasonMedia);
 
 router.get("/", authenticate, authorize(ROUTE_PATH, "read"), complaintController.getComplaints);
 router.post("/", authenticate, authorize(ROUTE_PATH, "create"), realtime("created"), complaintController.createComplaint);

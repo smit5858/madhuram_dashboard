@@ -19,7 +19,10 @@ export interface ComplaintData {
   productName: string | null;
   category: ComplaintCategory;
   priority: ComplaintPriority;
+  /** Plain text (derived from reasonHtml when the rich editor was used). */
   reason: string;
+  /** Rich reason (sanitized HTML, may contain images); null for older plain-text complaints. */
+  reasonHtml: string | null;
   assigneeIds: number[];
   /** Every employee the complaint is allocated to, in allocation order. */
   assignees: ComplaintRef[];
@@ -60,6 +63,8 @@ export interface ComplaintPayload {
   category: ComplaintCategory;
   priority: ComplaintPriority;
   reason: string;
+  /** Rich reason HTML — the backend sanitizes it and derives `reason` from it. */
+  reasonHtml?: string | null;
   assigneeIds: number[];
 }
 
@@ -125,6 +130,12 @@ const updateComplaint = (id: number, data: ComplaintPayload) =>
 const updateComplaintStatus = (id: number, status: ComplaintStatus, note?: string) =>
   httpService.patch<{ success: boolean; message: string; data: ComplaintData }>(`/complaints/${id}/status`, { status, note });
 
+/** Uploads an image inserted into the rich reason editor; returns its API-relative path. */
+const uploadReasonImage = (image: Blob) =>
+  httpService.post<{ success: boolean; message: string; data: { mediaKey: string; path: string } }>("/complaints/description-media", image, {
+    headers: { "Content-Type": image.type || "image/jpeg" },
+  });
+
 const deleteComplaint = (id: number) => httpService.delete<{ success: boolean; message: string }>(`/complaints/${id}`);
 
 const getAssignableUsers = () => httpService.get<{ success: boolean; data: AssignableUser[] }>("/complaints/lookups/users");
@@ -143,6 +154,7 @@ export default {
   updateComplaint,
   updateComplaintStatus,
   deleteComplaint,
+  uploadReasonImage,
   getAssignableUsers,
   searchCustomers,
   searchProducts,
