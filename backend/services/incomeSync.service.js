@@ -243,6 +243,10 @@ const createIncomeForCourier = async (courier, { transaction, userId }) => {
       productName: courier.productName || null,
       amount: parseFloat(courier.charge) || 0,
       entryDate,
+      // A courier charge is collected in cash at the counter, so it lands in Bank Statement's
+      // Cash account. Only new rows get this; older courier income rows keep a null method and
+      // show under "Unassigned". syncIncomeForCourierUpdate never touches the method.
+      paymentMethod: "Cash",
       referenceType: "courier",
       referenceId: courier.id,
       courierId: courier.id,

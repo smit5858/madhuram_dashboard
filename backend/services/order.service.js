@@ -34,9 +34,9 @@ const generateInvoiceNumber = async (t) => {
   return `${prefix}-${String(seq).padStart(4, "0")}`;
 };
 
-// BankTransfer/UPI need at least one bank account named once money has actually been collected
-// on the sale — matching customerLedger.service.js's needsBankSplit for the same two methods.
-const needsBankSplit = (paymentMethod) => paymentMethod === "BankTransfer" || paymentMethod === "UPI";
+// BankTransfer/UPI/Card need at least one bank account named once money has actually been
+// collected on the sale — same shared rule as Income and Customer Ledger (see helper/paymentMethod.js).
+const { requiresBankAccount: needsBankSplit } = require("../helper/paymentMethod");
 
 // Every real payment method a single Payment row (or Sale.paymentMethod, when only one method was
 // used) can be. "COD" was retired in favor of "Cash" — see server.js#ensureCodPaymentMethodBackfilled

@@ -10,7 +10,7 @@ import CustomerAutocompleteField from "@/shared/components/CustomerAutocompleteF
 import FormikSelect from "@/shared/components/formik-fields/FormikSelect";
 import FormikDate from "@/shared/components/formik-fields/FormikDate";
 import { incomeEntrySchema, type IncomeEntryFormValues } from "@/validation/income.validation";
-import { PAYMENT_METHOD_OPTIONS } from "@/shared/constants/paymentMethod";
+import { PAYMENT_METHOD_OPTIONS, requiresBankAccount } from "@/shared/constants/paymentMethod";
 import { getBusinessISODate } from "@/shared/utils/date";
 import { normalizePhoneDigits } from "@/shared/utils/phone";
 
@@ -19,7 +19,7 @@ interface ApiErrorLike {
   message?: string;
 }
 
-const needsBankAccount = (paymentMethod?: string) => paymentMethod === "BankTransfer" || paymentMethod === "UPI";
+const needsBankAccount = requiresBankAccount;
 
 interface IncomeFormModalProps {
   /** null = creating a new record */

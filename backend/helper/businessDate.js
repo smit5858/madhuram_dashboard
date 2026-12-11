@@ -20,4 +20,25 @@ const getBusinessDate = (now = new Date()) => {
   return local.toISOString().slice(0, 10);
 };
 
-module.exports = { getBusinessDate, BUSINESS_DAY_CUTOFF_HOUR };
+/**
+ * SQL twin of getBusinessDate: returns a MySQL expression that evaluates to the business date
+ * (DATE) of a UTC DATETIME column. Built from the same two constants above so the JS and SQL
+ * rules can't drift apart. `column` must be a trusted, already-quoted identifier (never user
+ * input).
+ *
+ *  - Shifting by (offset + (24 - cutoff) hours) moves "at or after 18:00 IST" onto the next calendar day.
+ *  - DAYOFWEEK() = 1 is Sunday, which rolls on to Monday.
+ *
+ * Sequelize stores DATETIME in UTC (its default timezone "+00:00"; config/db.js doesn't change it).
+ */
+const businessDateSql = (column) => {
+  const shiftMinutes = BUSINESS_UTC_OFFSET_MINUTES + (24 - BUSINESS_DAY_CUTOFF_HOUR) * 60;
+  const base = `DATE(DATE_ADD(${column}, INTERVAL ${shiftMinutes} MINUTE))`;
+  return `DATE_ADD(${base}, INTERVAL IF(DAYOFWEEK(${base}) = 1, 1, 0) DAY)`;
+};
+
+/** Today's calendar date (YYYY-MM-DD) in IST, independent of the server's timezone. */
+const getTodayIST = (now = new Date()) =>
+  new Date(now.getTime() + BUSINESS_UTC_OFFSET_MINUTES * 60 * 1000).toISOString().slice(0, 10);
+
+module.exports = { getBusinessDate, businessDateSql, getTodayIST, BUSINESS_DAY_CUTOFF_HOUR };

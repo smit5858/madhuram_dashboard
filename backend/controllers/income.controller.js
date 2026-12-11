@@ -12,9 +12,9 @@ const { computeOrderTotal } = require("../services/order.service");
 
 const errorResponse = (res, err) => res.status(err.statusCode || 500).json({ success: false, message: err.message });
 
-// BankTransfer/UPI need a configured bank account named ("Select Bank") — matches
-// order.service.js#needsBankSplit's same two methods.
-const needsBankAccount = (paymentMethod) => paymentMethod === "BankTransfer" || paymentMethod === "UPI";
+// BankTransfer/UPI/Card need a configured bank account named ("Select Bank") — same shared rule
+// as Sells and Customer Ledger (see helper/paymentMethod.js).
+const { requiresBankAccount: needsBankAccount } = require("../helper/paymentMethod");
 const BANK_ACCOUNT_INCLUDE = { model: BankAccount, as: "bankAccount", attributes: ["id", "bankName", "accountHolderName", "accountNumber"] };
 
 /**

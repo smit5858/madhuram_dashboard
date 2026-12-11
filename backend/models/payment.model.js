@@ -58,6 +58,10 @@ const Payment = sequelize.define(
   {
     tableName: "sale_payments",
     timestamps: true,
+    // Bank Statement dates each payment by the business date of createdAt and prefilters on a
+    // createdAt range (see services/bankStatement.service.js). saleId/bankAccountId already have
+    // FK indexes.
+    indexes: [{ name: "sale_payments_created_at", fields: ["createdAt"] }],
   }
 );
 

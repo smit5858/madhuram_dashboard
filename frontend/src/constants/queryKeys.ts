@@ -37,6 +37,8 @@ export const QUERY_KEY_GROUPS = {
     "daily-balances",
     "bank-accounts",
     "bank-accounts-active",
+    "bank-statement-summary",
+    "bank-statement",
     "customer-ledger",
     "debtors",
   ],

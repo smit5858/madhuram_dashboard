@@ -11,6 +11,12 @@ export interface BankAccountData {
   upiId?: string | null;
   notes?: string | null;
   isActive?: boolean;
+  /** Bank Statement: balance on openingBalanceDate (DECIMAL — the API returns it as a string). */
+  openingBalance?: number | string;
+  openingBalanceDate?: string | null;
+  /** "CASH" = the single system Cash account: shown first, can't be deleted or deactivated, and
+   *  only its opening balance is editable. Never returned by getActiveBankAccounts. */
+  accountType?: "BANK" | "CASH";
   createdAt?: string;
   updatedAt?: string;
 }

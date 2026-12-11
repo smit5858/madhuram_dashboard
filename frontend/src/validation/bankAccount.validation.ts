@@ -13,6 +13,11 @@ export const bankAccountSchema = z.object({
   branchName: z.string().max(150, "Branch name must be under 150 characters").optional(),
   upiId: z.string().max(100, "UPI ID must be under 100 characters").optional(),
   notes: z.string().max(1000, "Notes must be under 1000 characters").optional(),
+  // Bank Statement opening balance — may be negative (e.g. an overdraft).
+  openingBalance: z
+    .union([z.string().regex(/^-?d+(.d{1,2})?$/, "Enter a valid amount (up to 2 decimals)"), z.literal("")])
+    .optional(),
+  openingBalanceDate: z.string().optional(),
 });
 
 export type BankAccountFormValues = z.infer<typeof bankAccountSchema>;

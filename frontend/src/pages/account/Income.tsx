@@ -121,6 +121,19 @@ const Income = () => {
 
   const [viewEntry, setViewEntry] = useState<IncomeEntryData | null>(null);
   const [editEntry, setEditEntry] = useState<IncomeEntryData | null>(null);
+
+  // Deep link from Bank Statement (?openIncomeId=<id>): opens that entry's view modal. Read once
+  // on mount, because the filter→URL sync above rewrites the query string and would drop it.
+  const [openIncomeId] = useState(() => Number(searchParams.get("openIncomeId")) || null);
+  useEffect(() => {
+    if (!openIncomeId || !pagePermission.canRead) return;
+    incomeService
+      .getIncomeById(openIncomeId)
+      .then((res) => {
+        if (res.data?.data) setViewEntry(res.data.data);
+      })
+      .catch(() => toast.error("Could not open the linked income record"));
+  }, [openIncomeId, pagePermission.canRead]);
   const [showAddModal, setShowAddModal] = useState(false);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [approveEntry, setApproveEntry] = useState<IncomeEntryData | null>(null);

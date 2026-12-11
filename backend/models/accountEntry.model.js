@@ -83,7 +83,11 @@ const AccountEntry = sequelize.define(
     // a retried request) — at most one AccountEntry per (referenceType, referenceId) pair.
     // Rows with no reference (manual Income entries, balance adjustments) have NULL/NULL,
     // which MySQL's unique index treats as always-distinct, so they're unaffected.
-    indexes: [{ unique: true, fields: ["referenceType", "referenceId"] }],
+    indexes: [
+      { unique: true, fields: ["referenceType", "referenceId"] },
+      // Bank Statement / daily balance: every query filters on entryType + status + date range.
+      { name: "account_entries_type_status_date", fields: ["entryType", "status", "entryDate"] },
+    ],
   }
 );
 

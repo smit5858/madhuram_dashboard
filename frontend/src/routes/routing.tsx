@@ -16,6 +16,8 @@ export const Routing = {
     AccountPendingBillDetail: `/account/pending-bill/:accountKey`,
     AccountDebited: `/account/debited`,
     AccountBankAccounts: `/account/bank-accounts`,
+    AccountBankStatement: `/account/bank-statement`,
+    AccountBankStatementDetail: `/account/bank-statement/:accountId`,
     RouteSetting: `/setting/route-setting`,
     RoleManagement: `/setting/role-management`,
     Leads: `/leads`,
@@ -50,6 +52,8 @@ export const RouteTitles: Record<string, string> = {
     [Routing.AccountPendingBillDetail]: "Pending Bill Account",
     [Routing.AccountDebited]: "Account Debited",
     [Routing.AccountBankAccounts]: "Bank Accounts",
+    [Routing.AccountBankStatement]: "Bank Statement",
+    [Routing.AccountBankStatementDetail]: "Account Statement",
     [Routing.RouteSetting]: "Route Setting",
     [Routing.RoleManagement]: "Role Management",
     [Routing.Leads]: "Leads",
@@ -66,4 +70,6 @@ export const RouteTitles: Record<string, string> = {
 export const afterServiceDetailPath = (id: number) => `${Routing.AfterServices}/${id}`;
 export const afterServiceEditPath = (id: number) => `${Routing.AfterServices}/${id}/edit`;
 /** URL of one Pending Bill account's details page (its key is a normalized seller name). */
+/** URL of one account's Bank Statement (a bank id, "cash", "unassigned" or "all"). */
+export const bankStatementPath = (accountId: string) => `${Routing.AccountBankStatement}/${encodeURIComponent(accountId)}`;
 export const pendingBillAccountPath = (accountKey: string) => `${Routing.AccountPendingBill}/${encodeURIComponent(accountKey)}`;

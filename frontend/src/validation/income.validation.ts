@@ -1,3 +1,4 @@
+import { requiresBankAccount } from "@/shared/constants/paymentMethod";
 import { z } from "zod";
 
 const customerNameField = z
@@ -17,9 +18,9 @@ const amountField = z
     message: "Please enter a valid amount greater than 0",
   });
 
-// BankTransfer/UPI need a configured bank account named ("Select Bank") — matches
-// order.service.js#needsBankSplit's same two methods.
-const needsBankAccount = (paymentMethod?: string) => paymentMethod === "BankTransfer" || paymentMethod === "UPI";
+// BankTransfer/UPI/Card need a configured bank account named ("Select Bank") — the shared rule
+// (shared/constants/paymentMethod.ts), same as the backend.
+const needsBankAccount = requiresBankAccount;
 
 export const incomeEntrySchema = z
   .object({

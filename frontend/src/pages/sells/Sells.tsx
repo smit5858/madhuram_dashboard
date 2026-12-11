@@ -88,7 +88,7 @@ const toPaymentEntries = (rows: PaymentRow[]): PaymentEntry[] =>
     .map((row) => ({
       method: row.method,
       amount: Number(row.amount),
-      bankAccountId: (row.method === "BankTransfer" || row.method === "UPI") && row.bankAccountId ? Number(row.bankAccountId) : null,
+      bankAccountId: needsBankAccount(row.method) && row.bankAccountId ? Number(row.bankAccountId) : null,
       transactionRef: row.transactionRef.trim() || null,
     }));
 
@@ -2560,7 +2560,7 @@ const Sells = () => {
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="text-[11px]">
                                   <span className="font-bold text-slate-800">{p.method || "—"}</span>
-                                  {(p.method === "BankTransfer" || p.method === "UPI") && p.bankAccount && (
+                                  {needsBankAccount(p.method) && p.bankAccount && (
                                     <span className="ml-1.5 text-slate-400">
                                       {p.bankAccount.bankName} — {p.bankAccount.accountNumber}
                                     </span>
@@ -3013,7 +3013,7 @@ const Sells = () => {
                             </td>
                             <td className="p-2.5 text-slate-600">
                               {p.method || "—"}
-                              {(p.method === "BankTransfer" || p.method === "UPI") && p.bankAccount && (
+                              {needsBankAccount(p.method) && p.bankAccount && (
                                 <div className="text-[10px] text-slate-400">{p.bankAccount.bankName} — {p.bankAccount.accountNumber}</div>
                               )}
                             </td>

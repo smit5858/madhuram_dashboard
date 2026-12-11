@@ -10,6 +10,8 @@ import { bankAccountFilterSchema, type BankAccountFilterValues } from "@/validat
 import { useDebounce } from "@/hook/useDebounce";
 import { getBankAccountShareUrl } from "@/shared/utils/bankAccountShare";
 import BankAccountFormModal from "./components/BankAccountFormModal";
+import { formatINR } from "@/shared/utils/currency";
+import { formatDisplayDate } from "@/shared/utils/date";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -116,7 +118,8 @@ const BankAccounts = () => {
       <div>
         <h2 className="text-base font-bold text-slate-900">Manage Bank Account Details</h2>
         <p className="text-xs text-slate-500 mt-0.5">
-          These accounts are available for selection in Sells whenever Payment Method is Bank Transfer.
+          These accounts are available for selection in Sells whenever Payment Method is Bank Transfer, UPI or Card.
+          The system Cash account is listed first so its Bank Statement opening balance can be set here.
         </p>
       </div>
 
@@ -202,22 +205,38 @@ const BankAccounts = () => {
                   <th className="px-4 py-3 whitespace-nowrap">Account Holder</th>
                   <th className="px-4 py-3 whitespace-nowrap">Account Number</th>
                   <th className="px-4 py-3 whitespace-nowrap">IFSC / Branch</th>
+                  <th className="px-4 py-3 whitespace-nowrap">Opening Balance</th>
                   <th className="px-4 py-3 whitespace-nowrap">Status</th>
                   <th className="px-4 py-3 whitespace-nowrap">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {accounts.map((acc, idx) => (
-                  <tr key={acc.id} className="hover:bg-gray-50">
+                {accounts.map((acc, idx) => {
+                  const isCash = acc.accountType === "CASH";
+                  return (
+                  <tr key={acc.id} className={isCash ? "bg-slate-50/60 hover:bg-gray-50" : "hover:bg-gray-50"}>
                     <td className="px-4 py-3 whitespace-nowrap text-gray-500">
                       {(meta.page - 1) * meta.limit + idx + 1}
                     </td>
-                    <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">{acc.bankName}</td>
+                    <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">
+                      {acc.bankName}
+                      {isCash && (
+                        <span className="ml-2 inline-flex items-center rounded-full border border-indigo-100 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-700">
+                          System
+                        </span>
+                      )}
+                    </td>
                     <td className="px-4 py-3 whitespace-nowrap text-gray-700">{acc.accountHolderName || "—"}</td>
                     <td className="px-4 py-3 whitespace-nowrap font-mono text-gray-700">{acc.accountNumber || "—"}</td>
                     <td className="px-4 py-3 whitespace-nowrap text-gray-500">
                       <div>{acc.ifscCode || "—"}</div>
                       {acc.branchName && <div className="text-xs text-gray-400">{acc.branchName}</div>}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap text-gray-700">
+                      <div>{formatINR(acc.openingBalance)}</div>
+                      {acc.openingBalanceDate && (
+                        <div className="text-xs text-gray-400">as on {formatDisplayDate(acc.openingBalanceDate)}</div>
+                      )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <span
@@ -229,26 +248,28 @@ const BankAccounts = () => {
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => window.open(getBankAccountShareUrl(acc), "_blank", "noopener,noreferrer")}
-                          className="rounded-lg p-1.5 text-emerald-600 hover:bg-emerald-50"
-                          title="Share via WhatsApp"
-                        >
-                          <MessageCircle className="h-4 w-4" />
-                        </button>
+                        {!isCash && (
+                          <button
+                            type="button"
+                            onClick={() => window.open(getBankAccountShareUrl(acc), "_blank", "noopener,noreferrer")}
+                            className="rounded-lg p-1.5 text-emerald-600 hover:bg-emerald-50"
+                            title="Share via WhatsApp"
+                          >
+                            <MessageCircle className="h-4 w-4" />
+                          </button>
+                        )}
 
                         {pagePermission.canUpdate && (
                           <button
                             type="button"
                             onClick={() => setEditAccount(acc)}
                             className="rounded-lg p-1.5 text-blue-600 hover:bg-blue-50"
-                            title="Edit"
+                            title={isCash ? "Edit opening balance" : "Edit"}
                           >
                             <Edit2 className="h-4 w-4" />
                           </button>
                         )}
-                        {pagePermission.canDelete && (
+                        {pagePermission.canDelete && !isCash && (
                           <button
                             type="button"
                             onClick={() => setDeleteAccount(acc)}
@@ -261,7 +282,8 @@ const BankAccounts = () => {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

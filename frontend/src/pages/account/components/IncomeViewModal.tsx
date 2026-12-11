@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { BadgeCheck, Banknote, Calendar, FileText, Hash, IndianRupee, Package, Phone, User, Wallet, XCircle } from "lucide-react";
 import type { IncomeEntryData } from "@/services/income.service";
-import { PAYMENT_METHOD_LABEL } from "@/shared/constants/paymentMethod";
+import { PAYMENT_METHOD_LABEL, requiresBankAccount } from "@/shared/constants/paymentMethod";
 import { formatDateTime, formatDisplayDate } from "@/shared/utils/date";
 import { formatPhoneDisplay } from "@/shared/utils/phone";
 import IncomeStatusBadge from "./IncomeStatusBadge";
@@ -103,7 +103,7 @@ const IncomeViewModal = ({ entry, onClose }: IncomeViewModalProps) => {
                 // across more than one payment method (see order.service.js#createOrder).
                 value={entry.paymentMethod ? PAYMENT_METHOD_LABEL[entry.paymentMethod] ?? entry.paymentMethod : undefined}
               />
-              {(entry.paymentMethod === "BankTransfer" || entry.paymentMethod === "UPI" || !!entry.bankPayments?.length) && (
+              {(requiresBankAccount(entry.paymentMethod) || !!entry.bankPayments?.length) && (
                 <DetailItem
                   icon={Banknote}
                   label="Bank"

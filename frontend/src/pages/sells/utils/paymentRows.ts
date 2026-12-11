@@ -1,3 +1,4 @@
+import { requiresBankAccount } from "@/shared/constants/paymentMethod";
 import toast from "react-hot-toast";
 import type { PaymentEntry } from "@/services/sells.service";
 
@@ -7,7 +8,8 @@ import type { PaymentEntry } from "@/services/sells.service";
 export const PAYMENT_ENTRY_METHODS = ["Cash", "UPI", "Card", "BankTransfer", "Other"] as const;
 export type PaymentEntryMethod = (typeof PAYMENT_ENTRY_METHODS)[number];
 
-export const needsBankAccount = (method: string) => method === "BankTransfer" || method === "UPI";
+// BankTransfer/UPI/Card — the shared rule (shared/constants/paymentMethod.ts), same as the backend.
+export const needsBankAccount = (method: string | null | undefined) => requiresBankAccount(method);
 
 export interface PaymentRow {
   method: PaymentEntryMethod;

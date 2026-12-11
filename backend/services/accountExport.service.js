@@ -65,7 +65,25 @@ const describeFilters = (filters = {}) => {
 
 const sumAmount = (rows) => rows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
 
-async function generateAccountExcel({ title, filePrefix, columns, rows, filters }, res) {
+// Numeric value of an isAmount column for a data row (Excel writes it as a number). Defaults to
+// row.amount; a column can read another field via `value` (e.g. Bank Statement's running balance).
+const amountOf = (column, row) => Number((column.value ? column.value(row) : row.amount) || 0);
+
+// Optional extra bold rows above/below the data (e.g. Bank Statement's Opening/Closing Balance):
+// each { label, values: { [columnKey]: number | string } }. The label goes in the first column.
+const extraRowValues = (columns, extra, { numeric }) =>
+  columns.map((c, i) => {
+    if (i === 0) return extra.label;
+    const v = extra.values?.[c.key];
+    if (v === undefined || v === null) return "";
+    if (c.isAmount && numeric) return Number(v);
+    return c.isAmount && c.format ? c.format(v) : c.isAmount ? formatAmount(v) : String(v);
+  });
+
+async function generateAccountExcel(
+  { title, filePrefix, columns, rows, filters, filtersText, leadingRows = [], trailingRows = [], showTotal = true },
+  res
+) {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet(title);
   sheet.columns = columns.map((c) => ({ key: c.key, width: c.width }));
@@ -91,7 +109,7 @@ async function generateAccountExcel({ title, filePrefix, columns, rows, filters 
 
   sheet.mergeCells(`A3:${lastColLetter}3`);
   const filterCell = sheet.getCell("A3");
-  filterCell.value = describeFilters(filters);
+  filterCell.value = filtersText || describeFilters(filters);
   filterCell.font = { size: 9, color: { argb: "FF444444" } };
   filterCell.alignment = { vertical: "top", horizontal: "left", indent: fs.existsSync(LOGO_PATH) ? 6 : 0 };
 
@@ -114,14 +132,28 @@ async function generateAccountExcel({ title, filePrefix, columns, rows, filters 
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8EEFC" } };
   });
 
+  const styleExtraRow = (excelRow) => {
+    excelRow.font = { bold: true };
+    excelRow.eachCell((cell) => {
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
+    });
+  };
+
+  leadingRows.forEach((extra) => styleExtraRow(sheet.addRow(extraRowValues(columns, extra, { numeric: true }))));
+
   rows.forEach((row) => {
     // Amount written as a number so Excel can sum/filter it; everything else as display text.
-    sheet.addRow(columns.map((c) => (c.isAmount ? Number(row.amount || 0) : c.get(row))));
+    sheet.addRow(columns.map((c) => (c.isAmount ? amountOf(c, row) : c.get(row))));
+  });
+
+  trailingRows.forEach((extra) => styleExtraRow(sheet.addRow(extraRowValues(columns, extra, { numeric: true }))));
+
+  columns.forEach((c, i) => {
+    if (c.isAmount) sheet.getColumn(i + 1).numFmt = c.numFmt || "#,##0.00";
   });
 
   const amountIndex = columns.findIndex((c) => c.isAmount);
-  if (amountIndex >= 0) {
-    sheet.getColumn(amountIndex + 1).numFmt = "#,##0.00";
+  if (amountIndex >= 0 && showTotal) {
     const totalValues = columns.map(() => "");
     totalValues[0] = `Total (${rows.length} records)`;
     totalValues[amountIndex] = sumAmount(rows);
@@ -138,7 +170,10 @@ async function generateAccountExcel({ title, filePrefix, columns, rows, filters 
   res.end();
 }
 
-function generateAccountPdf({ title, filePrefix, columns, rows, filters }, res) {
+function generateAccountPdf(
+  { title, filePrefix, columns, rows, filters, filtersText, leadingRows = [], trailingRows = [], showTotal = true },
+  res
+) {
   const doc = new PDFDocument({ layout: "landscape", size: "A4", margin: 30 });
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `attachment; filename="${filePrefix}-export-${Date.now()}.pdf"`);
@@ -159,7 +194,7 @@ function generateAccountPdf({ title, filePrefix, columns, rows, filters }, res) 
     doc.font("Helvetica-Bold").fontSize(18).fillColor("black").text(COMPANY_NAME, textX, headerTop + 2);
     doc.font("Helvetica").fontSize(9).fillColor("#666666")
       .text(`${title} Report — Generated on ${dayjs().format("DD-MM-YYYY, hh:mm A")}`, textX, headerTop + 24);
-    doc.text(describeFilters(filters), textX, headerTop + 36);
+    doc.text(filtersText || describeFilters(filters), textX, headerTop + 36);
     doc.fillColor("black");
     y = headerTop + logoWidth + 22;
     doc.moveTo(startX, y - 8).lineTo(doc.page.width - doc.page.margins.right, y - 8).strokeColor("#cccccc").stroke();
@@ -169,7 +204,7 @@ function generateAccountPdf({ title, filePrefix, columns, rows, filters }, res) 
     let x = startX;
     doc.font("Helvetica-Bold").fontSize(8);
     pdfColumns.forEach((col) => {
-      doc.text(col.header, x, y, { width: col.pdfWidth, ellipsis: true, align: col.isAmount ? "right" : "left" });
+      doc.text(col.header, x, y, { width: col.pdfWidth, ellipsis: true, align: col.align || (col.isAmount ? "right" : "left") });
       x += col.pdfWidth;
     });
     y += rowHeight;
@@ -185,11 +220,35 @@ function generateAccountPdf({ title, filePrefix, columns, rows, filters }, res) 
     }
   };
 
+  const drawExtraRow = (extra) => {
+    ensureRoom();
+    const values = extraRowValues(pdfColumns, extra, { numeric: false });
+    // The label spans every empty column after the first, so "Opening Balance" isn't cut off
+    // by a narrow Date column.
+    let labelEnd = 1;
+    while (labelEnd < pdfColumns.length && values[labelEnd] === "") labelEnd += 1;
+    const labelWidth = pdfColumns.slice(0, labelEnd).reduce((w, c) => w + c.pdfWidth, 0);
+    doc.font("Helvetica-Bold").fontSize(8);
+    doc.text(values[0], startX, y, { width: labelWidth, height: rowHeight, ellipsis: true });
+    let x = startX + labelWidth;
+    pdfColumns.slice(labelEnd).forEach((col, i) => {
+      doc.text(values[labelEnd + i], x, y, { width: col.pdfWidth, height: rowHeight, ellipsis: true, align: col.align || (col.isAmount ? "right" : "left") });
+      x += col.pdfWidth;
+    });
+    doc.font("Helvetica").fontSize(8);
+    y += rowHeight;
+  };
+
   drawCompanyHeader();
   drawColumnHeader();
+  leadingRows.forEach(drawExtraRow);
 
   if (rows.length === 0) {
     doc.font("Helvetica").fontSize(10).text(`No ${title.toLowerCase()} records found for the selected filters.`, startX, y + 10);
+    if (trailingRows.length) {
+      doc.fontSize(8);
+      y += rowHeight * 2;
+    }
   }
 
   rows.forEach((row) => {
@@ -200,14 +259,16 @@ function generateAccountPdf({ title, filePrefix, columns, rows, filters }, res) 
         width: col.pdfWidth,
         height: rowHeight,
         ellipsis: true,
-        align: col.isAmount ? "right" : "left",
+        align: col.align || (col.isAmount ? "right" : "left"),
       });
       x += col.pdfWidth;
     });
     y += rowHeight;
   });
 
-  if (rows.length > 0) {
+  trailingRows.forEach(drawExtraRow);
+
+  if (rows.length > 0 && showTotal) {
     ensureRoom();
     const tableWidth = pdfColumns.reduce((w, c) => w + c.pdfWidth, 0);
     doc.moveTo(startX, y - 4).lineTo(startX + tableWidth, y - 4).strokeColor("#cccccc").stroke();
@@ -224,4 +285,4 @@ function generateAccountPdf({ title, filePrefix, columns, rows, filters }, res) 
 const exportAccountEntries = async (format, options, res) =>
   format === "pdf" ? generateAccountPdf(options, res) : generateAccountExcel(options, res);
 
-module.exports = { exportAccountEntries, INCOME_EXPORT_COLUMNS, EXPENSE_EXPORT_COLUMNS };
+module.exports = { exportAccountEntries, INCOME_EXPORT_COLUMNS, EXPENSE_EXPORT_COLUMNS, formatDate };

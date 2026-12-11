@@ -39,7 +39,10 @@ const normalizeBankPayments = (bankPayments, targetAmount) => {
   return rows;
 };
 
-const needsBankSplit = (paymentMethod) => paymentMethod === "BankTransfer" || paymentMethod === "UPI";
+// BankTransfer/UPI/Card — shared with Income and Sells (see helper/paymentMethod.js). A legacy
+// Card payment saved without a bank therefore mirrors as an ADJUSTMENT in syncSaleLedger below
+// (same signed effect on the balance) instead of failing the sale edit.
+const { requiresBankAccount: needsBankSplit } = require("../helper/paymentMethod");
 
 // Replaces every LedgerEntryBankAccount row for an entry with a fresh set (or clears them when
 // the resolved payment method no longer needs a bank split) — used by both create and edit paths

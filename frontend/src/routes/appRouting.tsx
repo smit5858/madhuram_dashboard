@@ -22,6 +22,8 @@ const PendingBill = lazy(() => import('../pages/account/PendingBill'));
 const PendingBillAccount = lazy(() => import('../pages/account/PendingBillAccount'));
 const Debited = lazy(() => import('../pages/account/Debited'));
 const BankAccounts = lazy(() => import('../pages/account/BankAccounts'));
+const BankStatement = lazy(() => import('../pages/account/BankStatement'));
+const BankStatementAccount = lazy(() => import('../pages/account/BankStatementAccount'));
 const RouteSetting = lazy(() => import('../pages/settings/RouteSetting'));
 const RoleManagement = lazy(() => import('../pages/settings/RoleManagement'));
 const Leads = lazy(() => import('../pages/leads/Leads'));
@@ -255,6 +257,34 @@ const routesConfig = [
               <Suspense fallback={<LoadingFallback />}>
                 <MainLayout>
                   <BankAccounts />
+                </MainLayout>
+              </Suspense>
+            </PermissionGuard>
+          </AuthGuard>
+        )
+      },
+      {
+        path: Routing.AccountBankStatement,
+        element: (
+          <AuthGuard>
+            <PermissionGuard requiredPath="/account/bank-statement">
+              <Suspense fallback={<LoadingFallback />}>
+                <MainLayout>
+                  <BankStatement />
+                </MainLayout>
+              </Suspense>
+            </PermissionGuard>
+          </AuthGuard>
+        )
+      },
+      {
+        path: Routing.AccountBankStatementDetail,
+        element: (
+          <AuthGuard>
+            <PermissionGuard requiredPath="/account/bank-statement">
+              <Suspense fallback={<LoadingFallback />}>
+                <MainLayout>
+                  <BankStatementAccount />
                 </MainLayout>
               </Suspense>
             </PermissionGuard>

@@ -1,3 +1,4 @@
+import { requiresBankAccount } from "@/shared/constants/paymentMethod";
 import { Field, Form, Formik } from "formik";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
@@ -19,7 +20,7 @@ interface ApiErrorLike {
 
 // Needs the Bank Account split shown/required — Bank Transfer and UPI are both routed through a
 // bank account, unlike Cash/Card/Other.
-const needsBankSplit = (paymentMethod: string) => paymentMethod === "BankTransfer" || paymentMethod === "UPI";
+const needsBankSplit = requiresBankAccount;
 
 interface LedgerPaymentModalProps {
   customerId: number;

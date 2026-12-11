@@ -1,3 +1,4 @@
+import { requiresBankAccount } from "@/shared/constants/paymentMethod";
 import { z } from "zod";
 
 // Formik coerces <input type="number"> to a JS number, so this must accept a stray number
@@ -25,12 +26,12 @@ export const ledgerPaymentSchema = z
     reference: z.string().max(150, "Reference must be under 150 characters").optional(),
     note: z.string().max(500, "Note must be under 500 characters").optional(),
   })
-  // BankTransfer/UPI payments are routed through one or more bank accounts, so unlike the Sale
+  // BankTransfer/UPI/Card payments are routed through one or more bank accounts, so unlike the Sale
   // form's optional bank split (which may fall short of the collected amount, the remainder
   // assumed cash), the rows here must name every bank account and add up to EXACTLY the total
   // payment amount — there's no other payment method covering the rest.
   .superRefine((values, ctx) => {
-    const needsBank = values.paymentMethod === "BankTransfer" || values.paymentMethod === "UPI";
+    const needsBank = requiresBankAccount(values.paymentMethod);
     if (!needsBank) return;
 
     const rows = values.bankPayments;

@@ -40,6 +40,7 @@ const income = require("./routes/income.routes");
 const expense = require("./routes/expense.routes");
 const pendingBills = require("./routes/pendingBill.routes");
 const bankAccounts = require("./routes/bankAccount.routes");
+const bankStatement = require("./routes/bankStatement.routes");
 const routeSettings = require("./routes/routeSetting.routes");
 const roles = require("./routes/role.routes");
 const leads = require("./routes/lead.routes");
@@ -70,6 +71,7 @@ app.use("/income", income);
 app.use("/expense", expense);
 app.use("/pending-bills", pendingBills);
 app.use("/account/bank-accounts", bankAccounts);
+app.use("/bank-statement", bankStatement);
 app.use("/route-settings", routeSettings);
 app.use("/roles", roles);
 app.use("/leads", leads);
@@ -151,6 +153,9 @@ const ensureAllRoutesAndPermissions = async () => {
       { name: "Pending Bill", path: "/account/pending-bill", module: "Account" },
       { name: "Debited", path: "/account/debited", module: "Account" },
       { name: "Bank Accounts", path: "/account/bank-accounts", module: "Account" },
+      // Read-only, combined per-account view of Income. Export is gated by the same read flag,
+      // like every other module's /export endpoint (see income.routes.js).
+      { name: "Bank Statement", path: "/account/bank-statement", module: "Account" },
       { name: "Route Setting", path: "/setting/route-setting", module: "Setting" },
       { name: "Role Management", path: "/setting/role-management", module: "Setting" },
       { name: "Leads", path: "/leads" },
@@ -819,6 +824,20 @@ const ensureOtherProductSeeded = async () => {
   });
 };
 
+// The single system Cash account Bank Statement needs for Cash's opening balance (see
+// bankAccount.model.js#accountType). Idempotent: it looks the row up by accountType, never by
+// name, so renaming it can't make a restart create a second one. It also creates nothing
+// while any CASH row exists, and startup runs this once, sequentially.
+const ensureCashAccount = async () => {
+  const { BankAccount } = require("./models");
+  const existing = await BankAccount.findOne({ where: { accountType: "CASH" }, order: [["id", "ASC"]] });
+  if (existing) {
+    if (!existing.isActive) await existing.update({ isActive: true });
+    return;
+  }
+  await BankAccount.create({ bankName: "Cash", accountType: "CASH", isActive: true, openingBalance: 0 });
+};
+
 sequelize
   .authenticate()
   .then(() => {
@@ -872,6 +891,7 @@ sequelize
     logger.info("Models synced");
     await backfillSaleBankAccounts();
     await backfillPendingBillAccountKeys();
+    await ensureCashAccount();
     await ensureAllRoles();
     await ensureAllRoutesAndPermissions();
     await pruneObsoleteRoutes();
