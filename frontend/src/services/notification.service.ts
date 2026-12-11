@@ -27,7 +27,9 @@ export interface NotificationData {
     | "TASK_ASSIGNED"
     | "TASK_STATUS_CHANGED"
     | "COMPLAINT_ASSIGNED"
-    | "COMPLAINT_STATUS_CHANGED";
+    | "COMPLAINT_STATUS_CHANGED"
+    | "COMPLAINT_ISSUE_REPORTED"
+    | "COMPLAINT_ISSUE_RESOLVED";
   title: string;
   message?: string;
   referenceType?: string;

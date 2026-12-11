@@ -1,8 +1,23 @@
-import { CircleCheckBig, CircleHelp, CirclePlay, CreditCard, Download, Lock, MonitorX, Inbox, Truck, type LucideIcon } from "lucide-react";
+import {
+  CircleCheckBig,
+  CircleHelp,
+  CirclePlay,
+  CreditCard,
+  Download,
+  Lock,
+  MonitorX,
+  Inbox,
+  Truck,
+  Wrench,
+  StickyNote,
+  TriangleAlert,
+  type LucideIcon,
+} from "lucide-react";
 
 export type ComplaintStatus = "OPEN" | "IN_PROGRESS" | "RESOLVED" | "CLOSED";
 export type ComplaintCategory = "SOFTWARE_INSTALLATION" | "DEVICE_NOT_WORKING" | "COURIER" | "PAYMENT" | "OTHER";
 export type ComplaintPriority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
+export type ComplaintLogType = "WORK_UPDATE" | "NOTE" | "ISSUE";
 
 /** Order here is also the progress stepper's order. */
 export const COMPLAINT_STATUSES: ComplaintStatus[] = ["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"];
@@ -77,6 +92,41 @@ export const COMPLAINT_PRIORITY_META: Record<ComplaintPriority, PriorityMeta> = 
   MEDIUM: { label: "Medium", chip: "bg-blue-50 text-blue-700", accent: "bg-blue-300" },
   HIGH: { label: "High", chip: "bg-amber-50 text-amber-700", accent: "bg-amber-400" },
   URGENT: { label: "Urgent", chip: "bg-rose-50 text-rose-700", accent: "bg-rose-500" },
+};
+
+export const COMPLAINT_LOG_TYPES: ComplaintLogType[] = ["WORK_UPDATE", "ISSUE", "NOTE"];
+
+interface LogTypeMeta {
+  label: string;
+  icon: LucideIcon;
+  /** Shown under the type picker. */
+  hint: string;
+  chip: string;
+  tint: string;
+}
+
+export const COMPLAINT_LOG_TYPE_META: Record<ComplaintLogType, LogTypeMeta> = {
+  WORK_UPDATE: {
+    label: "Work Update",
+    icon: Wrench,
+    hint: "Progress made on this complaint.",
+    chip: "bg-blue-50 text-blue-700 ring-1 ring-blue-200/70",
+    tint: "bg-blue-50 text-blue-600",
+  },
+  ISSUE: {
+    label: "Issue",
+    icon: TriangleAlert,
+    hint: "A problem you can't fix yourself (e.g. the product is not working). Admin is notified to solve it.",
+    chip: "bg-rose-50 text-rose-700 ring-1 ring-rose-200/70",
+    tint: "bg-rose-50 text-rose-600",
+  },
+  NOTE: {
+    label: "Note",
+    icon: StickyNote,
+    hint: "Anything else worth recording.",
+    chip: "bg-slate-100 text-slate-600 ring-1 ring-slate-200",
+    tint: "bg-slate-100 text-slate-600",
+  },
 };
 
 export const complaintRef = (id: number) => `CMP-${String(id).padStart(4, "0")}`;

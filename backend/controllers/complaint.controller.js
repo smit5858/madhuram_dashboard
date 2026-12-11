@@ -1,6 +1,6 @@
 const { Op } = require("sequelize");
 const sequelize = require("../config/db");
-const { Complaint, ComplaintAssignee, Customer, Product, ProductMedia, User, Role, ActivityLog } = require("../models");
+const { Complaint, ComplaintAssignee, ComplaintLog, Customer, Product, ProductMedia, User, Role, ActivityLog } = require("../models");
 const richTextService = require("../services/productDescription.service");
 const { canViewAllRecords } = require("../helper/permissionScope");
 const { notify } = require("../services/notification.service");
@@ -24,12 +24,34 @@ const CATEGORY_LABELS = {
 const MAX_REASON_LENGTH = 2000;
 const MAX_NOTE_LENGTH = 1000;
 const MAX_ASSIGNEES = 10;
+const MAX_LOG_LENGTH = 2000;
+const MAX_ISSUE_NOTE_LENGTH = 1000;
+
+// Work-log types (complaintLog.model.js). ISSUE = a blocker for Admin to solve.
+const LOG_TYPES = ["WORK_UPDATE", "NOTE", "ISSUE"];
 
 const errorResponse = (res, err) => res.status(err.statusCode || 500).json({ success: false, message: err.message });
 
 const isAdmin = (user) => user && user.roleName === "Admin";
 const complaintRef = (id) => `CMP-${String(id).padStart(4, "0")}`;
 const namesOf = (users) => users.map((u) => u.name).join(", ");
+
+// Complaint ids with an ISSUE log Admin hasn't solved yet — a subquery, same reason as allocatedToSql.
+const OPEN_ISSUE_COMPLAINTS_SQL = sequelize.literal(
+  "(SELECT complaintId FROM complaint_logs WHERE type = 'ISSUE' AND resolvedAt IS NULL)"
+);
+
+// Unsolved-issue count per complaint, as a computed column on every complaint read.
+const COMPLAINT_ATTRIBUTES = {
+  include: [
+    [
+      sequelize.literal(
+        "(SELECT COUNT(*) FROM complaint_logs cl WHERE cl.complaintId = `Complaint`.`id` AND cl.type = 'ISSUE' AND cl.resolvedAt IS NULL)"
+      ),
+      "openIssueCount",
+    ],
+  ],
+};
 
 const COMPLAINT_INCLUDE = [
   { model: Customer, as: "customer", attributes: ["id", "name", "phone", "city"] },
@@ -60,6 +82,7 @@ const serializeComplaint = (row, assignees = []) => ({
   assignees,
   status: row.status,
   resolutionNote: row.resolutionNote,
+  openIssueCount: Number((row.get && row.get("openIssueCount")) || 0),
   startedAt: row.startedAt,
   resolvedAt: row.resolvedAt,
   closedAt: row.closedAt,
@@ -112,6 +135,7 @@ const buildListWhere = async (user, query) => {
   if (createdBy && /^\d+$/.test(String(createdBy))) conditions.push({ createdBy: Number(createdBy) });
   if (view === "assigned") conditions.push({ id: { [Op.in]: allocatedToSql(user.id) } });
   if (view === "created") conditions.push({ createdBy: user.id });
+  if (String(query.hasOpenIssue) === "true") conditions.push({ id: { [Op.in]: OPEN_ISSUE_COMPLAINTS_SQL } });
 
   if (search && String(search).trim()) {
     const raw = String(search).trim();
@@ -157,8 +181,34 @@ const fetchActivity = async (complaintId) => {
   }));
 };
 
+const serializeLog = (l) => ({
+  id: l.id,
+  type: l.type,
+  message: l.message,
+  author: l.author || null,
+  createdAt: l.createdAt,
+  resolvedAt: l.resolvedAt,
+  resolver: l.resolver || null,
+  resolutionNote: l.resolutionNote,
+});
+
+const LOG_INCLUDE = [
+  { model: User, as: "author", attributes: ["id", "name"] },
+  { model: User, as: "resolver", attributes: ["id", "name"] },
+];
+
+// Newest first — the drawer shows the latest work at the top.
+const fetchLogs = async (complaintId) => {
+  const rows = await ComplaintLog.findAll({
+    where: { complaintId },
+    include: LOG_INCLUDE,
+    order: [["createdAt", "DESC"], ["id", "DESC"]],
+  });
+  return rows.map(serializeLog);
+};
+
 const loadSerialized = async (id) => {
-  const complaint = await Complaint.findByPk(id, { include: COMPLAINT_INCLUDE });
+  const complaint = await Complaint.findByPk(id, { attributes: COMPLAINT_ATTRIBUTES, include: COMPLAINT_INCLUDE });
   if (!complaint) return null;
   const map = await loadAssigneeMap([complaint.id]);
   return serializeComplaint(complaint, map.get(complaint.id));
@@ -271,6 +321,7 @@ exports.getComplaints = async (req, res) => {
 
     const { rows, count } = await Complaint.findAndCountAll({
       where,
+      attributes: COMPLAINT_ATTRIBUTES,
       include: COMPLAINT_INCLUDE,
       // Unfinished work first, then most urgent, then newest.
       order: [
@@ -301,7 +352,7 @@ exports.getComplaintStats = async (req, res) => {
     const countWhere = (extra) => Complaint.count({ where: { [Op.and]: [scope, extra] } });
     const active = { status: { [Op.in]: ["OPEN", "IN_PROGRESS"] } };
 
-    const [total, open, inProgress, resolved, closed, assignedToMe, urgent] = await Promise.all([
+    const [total, open, inProgress, resolved, closed, assignedToMe, urgent, openIssues] = await Promise.all([
       countWhere({}),
       countWhere({ status: "OPEN" }),
       countWhere({ status: "IN_PROGRESS" }),
@@ -309,9 +360,10 @@ exports.getComplaintStats = async (req, res) => {
       countWhere({ status: "CLOSED" }),
       countWhere({ ...active, id: { [Op.in]: allocatedToSql(req.user.id) } }),
       countWhere({ ...active, priority: "URGENT" }),
+      countWhere({ id: { [Op.in]: OPEN_ISSUE_COMPLAINTS_SQL } }),
     ]);
 
-    return res.status(200).json({ success: true, data: { total, open, inProgress, resolved, closed, assignedToMe, urgent } });
+    return res.status(200).json({ success: true, data: { total, open, inProgress, resolved, closed, assignedToMe, urgent, openIssues } });
   } catch (err) {
     return errorResponse(res, err);
   }
@@ -386,14 +438,14 @@ exports.uploadReasonMedia = async (req, res) => {
 // GET /complaints/:id — includes the activity timeline.
 exports.getComplaintById = async (req, res) => {
   try {
-    const complaint = await Complaint.findByPk(req.params.id, { include: COMPLAINT_INCLUDE });
+    const complaint = await Complaint.findByPk(req.params.id, { attributes: COMPLAINT_ATTRIBUTES, include: COMPLAINT_INCLUDE });
     if (!complaint) return res.status(404).json({ success: false, message: "Complaint not found" });
     const assignees = (await loadAssigneeMap([complaint.id])).get(complaint.id);
     if (!(await canViewComplaint(complaint, assignees.map((a) => a.id), req.user))) {
       return res.status(403).json({ success: false, message: "Forbidden: this complaint is outside your scope" });
     }
-    const activity = await fetchActivity(complaint.id);
-    return res.status(200).json({ success: true, data: { ...serializeComplaint(complaint, assignees), activity } });
+    const [activity, logs] = await Promise.all([fetchActivity(complaint.id), fetchLogs(complaint.id)]);
+    return res.status(200).json({ success: true, data: { ...serializeComplaint(complaint, assignees), activity, logs } });
   } catch (err) {
     return errorResponse(res, err);
   }
@@ -638,6 +690,101 @@ exports.updateComplaintStatus = async (req, res) => {
   }
 };
 
+// POST /complaints/:id/logs — { type, message }. A work log entry by an allocated employee, the
+// creator, or Admin. type ISSUE (e.g. "product itself is not working") notifies Admin to solve it.
+// Gated by /complaints read only — relationship-based, same as updateComplaintStatus.
+exports.addComplaintLog = async (req, res) => {
+  try {
+    const { type } = req.body || {};
+    if (!LOG_TYPES.includes(type)) {
+      return res.status(400).json({ success: false, message: `type must be one of ${LOG_TYPES.join(", ")}` });
+    }
+    const message = trimOrNull(req.body && req.body.message);
+    if (!message) return res.status(400).json({ success: false, message: "Please write what happened" });
+    if (message.length > MAX_LOG_LENGTH) {
+      return res.status(400).json({ success: false, message: `Log must be under ${MAX_LOG_LENGTH} characters` });
+    }
+
+    const complaint = await Complaint.findByPk(req.params.id);
+    if (!complaint) return res.status(404).json({ success: false, message: "Complaint not found" });
+    const assigneeIds = await assigneeIdsOf(complaint.id);
+    if (!isAdmin(req.user) && complaint.createdBy !== req.user.id && !assigneeIds.includes(req.user.id)) {
+      return res.status(403).json({ success: false, message: "Forbidden: only allocated employees, the creator or Admin can add logs" });
+    }
+    if (complaint.status === "CLOSED" && !isAdmin(req.user)) {
+      return res.status(400).json({ success: false, message: "This complaint is closed — ask Admin to reopen it first" });
+    }
+
+    const log = await ComplaintLog.create({ complaintId: complaint.id, type, message, createdBy: req.user.id });
+
+    if (type === "ISSUE" && !isAdmin(req.user)) {
+      await notify([
+        {
+          recipientModule: "admin",
+          type: "COMPLAINT_ISSUE_REPORTED",
+          title: "Complaint Issue Reported",
+          message: `${req.user.name || "An employee"} reported an issue on ${complaintRef(complaint.id)} (${complaint.customerName}): ${message.slice(0, 200)}`,
+          referenceType: "complaint",
+          referenceId: complaint.id,
+          event: "complaint_issue_reported",
+          payload: { complaintId: complaint.id, logId: log.id },
+        },
+      ]);
+    }
+
+    const created = await ComplaintLog.findByPk(log.id, { include: LOG_INCLUDE });
+    return res.status(201).json({
+      success: true,
+      message: type === "ISSUE" ? "Issue reported to Admin" : "Log added",
+      data: serializeLog(created),
+    });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
+// PATCH /complaints/:id/logs/:logId/resolve — { note? }. Admin only: marks an ISSUE log solved.
+exports.resolveComplaintLog = async (req, res) => {
+  try {
+    if (!isAdmin(req.user)) {
+      return res.status(403).json({ success: false, message: "Forbidden: only Admin can mark an issue solved" });
+    }
+    const note = trimOrNull(req.body && req.body.note);
+    if (note && note.length > MAX_ISSUE_NOTE_LENGTH) {
+      return res.status(400).json({ success: false, message: `Note must be under ${MAX_ISSUE_NOTE_LENGTH} characters` });
+    }
+
+    const log = await ComplaintLog.findOne({ where: { id: req.params.logId, complaintId: req.params.id } });
+    if (!log) return res.status(404).json({ success: false, message: "Log not found" });
+    if (log.type !== "ISSUE") return res.status(400).json({ success: false, message: "Only an issue can be marked solved" });
+    if (log.resolvedAt) return res.status(400).json({ success: false, message: "This issue is already solved" });
+
+    await log.update({ resolvedAt: new Date(), resolvedBy: req.user.id, resolutionNote: note });
+
+    // Tell the reporter and everyone allocated, never Admin themself.
+    const complaint = await Complaint.findByPk(log.complaintId, { attributes: ["id", "customerName"] });
+    const recipients = new Set([log.createdBy, ...(await assigneeIdsOf(log.complaintId))]);
+    recipients.delete(req.user.id);
+    const events = [...recipients].map((userId) => ({
+      recipientModule: "complaints",
+      recipientUserId: userId,
+      type: "COMPLAINT_ISSUE_RESOLVED",
+      title: "Complaint Issue Solved",
+      message: `${req.user.name || "Admin"} solved the issue on ${complaintRef(log.complaintId)}${complaint ? ` (${complaint.customerName})` : ""}${note ? `: ${note}` : "."}`,
+      referenceType: "complaint",
+      referenceId: log.complaintId,
+      event: "complaint_issue_resolved",
+      payload: { complaintId: log.complaintId, logId: log.id },
+    }));
+    if (events.length) await notify(events);
+
+    const updated = await ComplaintLog.findByPk(log.id, { include: LOG_INCLUDE });
+    return res.status(200).json({ success: true, message: "Issue marked solved", data: serializeLog(updated) });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
 // DELETE /complaints/:id — Admin only, enforced here as well as by canDelete.
 exports.deleteComplaint = async (req, res) => {
   try {
@@ -649,6 +796,7 @@ exports.deleteComplaint = async (req, res) => {
 
     await sequelize.transaction(async (t) => {
       await ActivityLog.destroy({ where: { entityType: "COMPLAINT", entityId: complaint.id }, transaction: t });
+      await ComplaintLog.destroy({ where: { complaintId: complaint.id }, transaction: t });
       await ComplaintAssignee.destroy({ where: { complaintId: complaint.id }, transaction: t });
       await ProductMedia.destroy({ where: { complaintId: complaint.id }, transaction: t });
       await complaint.destroy({ transaction: t });

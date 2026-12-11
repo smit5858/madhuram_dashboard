@@ -40,6 +40,7 @@ const SaleCancellationLog = require("./saleCancellationLog.model");
 const SerialHistory = require("./serialHistory.model");
 const Complaint = require("./complaint.model");
 const ComplaintAssignee = require("./complaintAssignee.model");
+const ComplaintLog = require("./complaintLog.model");
 
 // Role associations
 Role.hasMany(User, { foreignKey: "roleId" });
@@ -293,6 +294,11 @@ Customer.hasMany(Complaint, { foreignKey: "customerId" });
 Complaint.belongsTo(Customer, { foreignKey: "customerId", as: "customer" });
 Product.hasMany(Complaint, { foreignKey: "productId" });
 Complaint.belongsTo(Product, { foreignKey: "productId", as: "product" });
+// Work logs (updates / notes / issues for Admin) — see complaintLog.model.js.
+Complaint.hasMany(ComplaintLog, { foreignKey: "complaintId", as: "logs", onDelete: "CASCADE" });
+ComplaintLog.belongsTo(Complaint, { foreignKey: "complaintId" });
+ComplaintLog.belongsTo(User, { foreignKey: "createdBy", as: "author" });
+ComplaintLog.belongsTo(User, { foreignKey: "resolvedBy", as: "resolver" });
 
 // After Services — reusable WhatsApp messages with files (see afterService.model.js).
 User.hasMany(AfterService, { foreignKey: "createdBy" });
@@ -357,4 +363,5 @@ module.exports = {
   SerialHistory,
   Complaint,
   ComplaintAssignee,
+  ComplaintLog,
 };

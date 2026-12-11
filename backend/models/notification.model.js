@@ -67,7 +67,11 @@ const Notification = sequelize.define(
         // Complaints (complaint.controller.js) — COMPLAINT_ASSIGNED goes to the allocated
         // employee; COMPLAINT_STATUS_CHANGED to the creator (and Admin when resolved).
         "COMPLAINT_ASSIGNED",
-        "COMPLAINT_STATUS_CHANGED"
+        "COMPLAINT_STATUS_CHANGED",
+        // Complaint work logs — an employee flagged an ISSUE (to Admin), and Admin marked it
+        // solved (back to the reporter + allocated employees).
+        "COMPLAINT_ISSUE_REPORTED",
+        "COMPLAINT_ISSUE_RESOLVED"
       ),
       allowNull: false,
     },

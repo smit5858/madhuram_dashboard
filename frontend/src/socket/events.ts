@@ -72,6 +72,8 @@ export const NOTIFICATION_EVENTS = [
   "task_status_changed",
   "complaint_assigned",
   "complaint_status_changed",
+  "complaint_issue_reported",
+  "complaint_issue_resolved",
 ] as const;
 
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];

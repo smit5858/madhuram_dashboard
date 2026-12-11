@@ -19,6 +19,7 @@ import { formatDateTime } from "@/shared/utils/date";
 import { formatPhoneDisplay } from "@/shared/utils/phone";
 import RichTextContent from "@/shared/components/richText/RichTextContent";
 import { ComplaintCategoryIcon, ComplaintPriorityChip, ComplaintStatusBadge, UserAvatar } from "./ComplaintBadges";
+import ComplaintLogs from "./ComplaintLogs";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -354,6 +355,8 @@ const ComplaintDrawer = ({ complaintId, canDelete, onEdit, onClose }: ComplaintD
                   </p>
                 )}
               </div>
+
+              <ComplaintLogs complaint={complaint} userId={userId} isAdmin={isAdmin} onChanged={refreshAll} />
 
               {/* Timeline */}
               <div className="cmp-fade-up" style={{ animationDelay: "180ms" }}>

@@ -1,6 +1,6 @@
 import httpService from "./http-service";
 import type { PaginationMeta } from "./courier.service";
-import type { ComplaintCategory, ComplaintPriority, ComplaintStatus } from "@/shared/constants/complaint";
+import type { ComplaintCategory, ComplaintLogType, ComplaintPriority, ComplaintStatus } from "@/shared/constants/complaint";
 
 export interface ComplaintRef {
   id: number;
@@ -28,6 +28,8 @@ export interface ComplaintData {
   assignees: ComplaintRef[];
   status: ComplaintStatus;
   resolutionNote: string | null;
+  /** ISSUE work logs Admin hasn't marked solved yet. */
+  openIssueCount: number;
   startedAt: string | null;
   resolvedAt: string | null;
   closedAt: string | null;
@@ -49,8 +51,23 @@ export interface ComplaintActivity {
   createdAt: string;
 }
 
+/** A work log entry (update / note / issue for Admin) — see backend complaintLog.model.js. */
+export interface ComplaintLog {
+  id: number;
+  type: ComplaintLogType;
+  message: string;
+  author: ComplaintRef | null;
+  createdAt: string;
+  /** ISSUE only — set when Admin marks it solved. */
+  resolvedAt: string | null;
+  resolver: ComplaintRef | null;
+  resolutionNote: string | null;
+}
+
 export interface ComplaintDetail extends ComplaintData {
   activity: ComplaintActivity[];
+  /** Newest first. */
+  logs: ComplaintLog[];
 }
 
 export interface ComplaintPayload {
@@ -78,6 +95,8 @@ export interface ComplaintFilters {
   priority?: ComplaintPriority;
   assignedTo?: number | string;
   view?: ComplaintView;
+  /** Only complaints with an unsolved ISSUE log. */
+  hasOpenIssue?: boolean;
   startDate?: string;
   endDate?: string;
   page?: number;
@@ -92,6 +111,8 @@ export interface ComplaintStats {
   closed: number;
   assignedToMe: number;
   urgent: number;
+  /** Complaints with at least one unsolved ISSUE log. */
+  openIssues: number;
 }
 
 export interface AssignableUser {
@@ -136,6 +157,13 @@ const uploadReasonImage = (image: Blob) =>
     headers: { "Content-Type": image.type || "image/jpeg" },
   });
 
+const addComplaintLog = (id: number, type: ComplaintLogType, message: string) =>
+  httpService.post<{ success: boolean; message: string; data: ComplaintLog }>(`/complaints/${id}/logs`, { type, message });
+
+/** Admin only — marks an ISSUE log solved. */
+const resolveComplaintLog = (id: number, logId: number, note?: string) =>
+  httpService.patch<{ success: boolean; message: string; data: ComplaintLog }>(`/complaints/${id}/logs/${logId}/resolve`, { note });
+
 const deleteComplaint = (id: number) => httpService.delete<{ success: boolean; message: string }>(`/complaints/${id}`);
 
 const getAssignableUsers = () => httpService.get<{ success: boolean; data: AssignableUser[] }>("/complaints/lookups/users");
@@ -153,6 +181,8 @@ export default {
   createComplaint,
   updateComplaint,
   updateComplaintStatus,
+  addComplaintLog,
+  resolveComplaintLog,
   deleteComplaint,
   uploadReasonImage,
   getAssignableUsers,

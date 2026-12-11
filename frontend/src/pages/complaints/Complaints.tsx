@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Search as SearchIcon,
   Sparkles,
+  TriangleAlert,
   UserRoundCheck,
   type LucideIcon,
 } from "lucide-react";
@@ -145,6 +146,8 @@ const Complaints = () => {
   const [category, setCategory] = useState<ComplaintCategory | "">("");
   const [priority, setPriority] = useState<ComplaintPriority | "">("");
   const [assignedTo, setAssignedTo] = useState("");
+  // Only complaints with an ISSUE work log Admin hasn't solved yet.
+  const [onlyOpenIssues, setOnlyOpenIssues] = useState(false);
   const [page, setPage] = useState(1);
 
   const [showForm, setShowForm] = useState(false);
@@ -172,10 +175,11 @@ const Complaints = () => {
       category: category || undefined,
       priority: priority || undefined,
       assignedTo: assignedTo || undefined,
+      hasOpenIssue: onlyOpenIssues || undefined,
       page,
       limit: PAGE_SIZE,
     }),
-    [view, debouncedSearch, status, category, priority, assignedTo, page]
+    [view, debouncedSearch, status, category, priority, assignedTo, onlyOpenIssues, page]
   );
 
   // Any filter change goes back to page 1.
@@ -219,7 +223,7 @@ const Complaints = () => {
     onError: (err: ApiErrorLike) => toast.error(err.response?.data?.message || err.message || "Failed to update status"),
   });
 
-  const hasFilters = Boolean(search || status || category || priority || assignedTo || view !== "all");
+  const hasFilters = Boolean(search || status || category || priority || assignedTo || onlyOpenIssues || view !== "all");
   const resetFilters = () => {
     setView("all");
     setSearch("");
@@ -227,6 +231,7 @@ const Complaints = () => {
     setCategory("");
     setPriority("");
     setAssignedTo("");
+    setOnlyOpenIssues(false);
   };
 
   if (!pagePermission.canRead) {
@@ -408,6 +413,18 @@ const Complaints = () => {
           )}
           <button
             type="button"
+            onClick={() => setOnlyOpenIssues((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-xs font-semibold transition ${
+              onlyOpenIssues ? "border-rose-300 bg-rose-50 text-rose-700" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+            }`}
+          >
+            <TriangleAlert className="h-3.5 w-3.5" /> Open issues
+            {(stats?.openIssues ?? 0) > 0 && (
+              <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold leading-none text-white">{stats?.openIssues}</span>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={resetFilters}
             disabled={!hasFilters}
             className={`inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-xs font-semibold transition ${
@@ -526,6 +543,11 @@ const Complaints = () => {
 
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <ComplaintPriorityChip priority={c.priority} />
+                  {c.openIssueCount > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 ring-1 ring-rose-200/70">
+                      <TriangleAlert className="h-3 w-3" /> {c.openIssueCount} open issue{c.openIssueCount === 1 ? "" : "s"}
+                    </span>
+                  )}
                   {c.productName && (
                     <span className="inline-flex max-w-[60%] items-center gap-1 truncate rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
                       <Package className="h-3 w-3 shrink-0" /> <span className="truncate">{c.productName}</span>

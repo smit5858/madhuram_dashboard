@@ -35,3 +35,8 @@ export type ComplaintEntryFormValues = {
 };
 
 export const complaintStatusNoteSchema = z.string().max(1000, "Note must be under 1000 characters");
+
+export const complaintLogSchema = z.object({
+  type: z.enum(["WORK_UPDATE", "NOTE", "ISSUE"], { error: "Pick a log type" }),
+  message: z.string().trim().min(1, "Please write what happened").max(2000, "Log must be under 2000 characters"),
+});

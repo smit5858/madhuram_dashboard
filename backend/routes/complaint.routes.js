@@ -27,6 +27,10 @@ router.get("/:id", authenticate, authorize(ROUTE_PATH, "read"), complaintControl
 router.put("/:id", authenticate, authorize(ROUTE_PATH, "update"), realtime("updated"), complaintController.updateComplaint);
 // Relationship-based (assignee/creator/Admin) — enforced in the controller, see canTransition.
 router.patch("/:id/status", authenticate, authorize(ROUTE_PATH, "read"), realtime("status_changed"), complaintController.updateComplaintStatus);
+// Work logs — relationship-based (assignee/creator/Admin), enforced in the controller.
+router.post("/:id/logs", authenticate, authorize(ROUTE_PATH, "read"), realtime("log_added"), complaintController.addComplaintLog);
+// Admin-only (marks an ISSUE log solved) — enforced in the controller.
+router.patch("/:id/logs/:logId/resolve", authenticate, authorize(ROUTE_PATH, "read"), realtime("issue_resolved"), complaintController.resolveComplaintLog);
 // Admin-only — enforced in the controller too.
 router.delete("/:id", authenticate, authorize(ROUTE_PATH, "delete"), realtime("deleted"), complaintController.deleteComplaint);
 
