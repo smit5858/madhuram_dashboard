@@ -19,7 +19,11 @@ export interface BankStatementAccountSummary {
   label: string;
   isActive: boolean;
   openingBalance: number;
+  /** Approved income in the range. */
   received: number;
+  /** Approved expenses paid from this account in the range. */
+  paid: number;
+  /** openingBalance + received − paid. */
   currentBalance: number;
   entries: number;
 }
@@ -29,21 +33,25 @@ export interface BankStatementSummary {
   accounts: BankStatementAccountSummary[];
   /** Present only when Unassigned has entries in the range. */
   unassigned: BankStatementAccountSummary | null;
-  total: { openingBalance: number; received: number; currentBalance: number; entries: number };
+  total: { openingBalance: number; received: number; paid: number; currentBalance: number; entries: number };
   /** Income still waiting for Admin approval in the range — not counted above. */
   pending: { entries: number; total: number };
+  /** Expenses still waiting for Admin approval in the range — not counted above. */
+  pendingExpense: { entries: number; total: number };
 }
 
 /** Where a statement line came from — drives the "fix it here" link. */
-export type StatementSourceType = "sale" | "customerLedgerEntry" | "income";
+export type StatementSourceType = "sale" | "customerLedgerEntry" | "income" | "expense";
 
 export interface BankStatementRow {
   lineId: string;
+  entryType: "INCOME" | "EXPENSE";
   date: string;
-  /** INC-00076 style number of the Income entry this line belongs to. */
+  /** INC-00076 / EXP-00012 style number of the Income or Expense entry this line belongs to. */
   receiptNo: string;
   /** Transaction / ledger reference, if one was recorded. */
   reference: string | null;
+  /** The Income entry's id, or the Expense entry's id for an expense line. */
   incomeId: number;
   sourceType: StatementSourceType;
   sourceId: number;
@@ -55,7 +63,10 @@ export interface BankStatementRow {
   productName: string | null;
   notes: string | null;
   accountId: StatementAccountId;
+  /** Signed: positive = money in, negative = money out. */
   amount: number;
+  credit: number;
+  debit: number;
   runningBalance: number;
 }
 
@@ -72,6 +83,7 @@ export interface BankStatementData {
   range: { from: string; to: string };
   openingBalance: number;
   received: number;
+  paid: number;
   entries: number;
   closingBalance: number;
   rows: BankStatementRow[];

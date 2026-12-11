@@ -91,6 +91,18 @@ const Expense = () => {
 
   const [viewEntry, setViewEntry] = useState<ExpenseEntryData | null>(null);
   const [editEntry, setEditEntry] = useState<ExpenseEntryData | null>(null);
+
+  // Deep link from Bank Statement (?openExpenseId=<id>): opens that expense's view modal.
+  const [openExpenseId] = useState(() => Number(searchParams.get("openExpenseId")) || null);
+  useEffect(() => {
+    if (!openExpenseId || !pagePermission.canRead) return;
+    expenseService
+      .getExpenseById(openExpenseId)
+      .then((res) => {
+        if (res.data?.data) setViewEntry(res.data.data);
+      })
+      .catch(() => toast.error("Could not open the linked expense"));
+  }, [openExpenseId, pagePermission.canRead]);
   const [showAddModal, setShowAddModal] = useState(false);
   const [deleteEntry, setDeleteEntry] = useState<ExpenseEntryData | null>(null);
   const [approveEntry, setApproveEntry] = useState<ExpenseEntryData | null>(null);

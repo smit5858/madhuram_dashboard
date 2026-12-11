@@ -5,7 +5,8 @@ const { businessDateSql, getTodayIST } = require("../helper/businessDate");
 const logger = require("../helper/logger");
 
 /**
- * Bank Statement: a read-only view of APPROVED Income split by the account the money landed in.
+ * Bank Statement: a read-only view of APPROVED Income (money in) and APPROVED Expenses (money
+ * out) split by the account the money moved through.
  * Nothing is stored. Every figure comes from one SQL "lines" query (buildLinesSql), which turns
  * each Income row into one or more (account, amount, date) lines:
  *
@@ -21,9 +22,14 @@ const logger = require("../helper/logger");
  *     the sale's method is Cash, else Unassigned.
  *  D. Customer-Ledger-synced rows: one line per ledger_entry_bank_accounts split.
  *  E. Customer-Ledger-synced rows: the unsplit remainder (Cash payments, legacy UPI/Card).
+ *  F. Expense rows: one line each, as a NEGATIVE amount. Account: its bank if set, else Cash
+ *     when paymentMethod = 'Cash', else Unassigned.
  *
- * B+C and D+E always add up to the Income row's amount, so the grand total over all time
- * equals the Income total (see logReconciliation).
+ * Every line carries entryType ('INCOME' / 'EXPENSE') and a signed amount, so any SUM over
+ * lines is a net balance (money in − money out).
+ *
+ * B+C and D+E always add up to the Income row's amount, so the grand income total over all
+ * time equals the Income total (see logReconciliation).
  *
  * Account keys: a bank's id as a string, "cash" or "unassigned".
  */
@@ -31,6 +37,7 @@ const logger = require("../helper/logger");
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const PAYMENT_BUSINESS_DATE = businessDateSql("p.createdAt");
 const APPROVED_INCOME = "a.entryType = 'INCOME' AND a.status = 'APPROVED'";
+const APPROVED_EXPENSE = "a.entryType = 'EXPENSE' AND a.status = 'APPROVED'";
 const TOLERANCE = 0.005;
 
 const badRequest = (message) => Object.assign(new Error(message), { statusCode: 400 });
@@ -74,7 +81,7 @@ const buildLinesSql = ({ from, to }) => {
 
   // Column order must be identical in every branch.
   const sql = `
-    SELECT 'A' AS branch, a.id AS lineId, a.entryDate AS date, a.createdAt AS ts,
+    SELECT 'A' AS branch, 'INCOME' AS entryType, a.id AS lineId, a.entryDate AS date, a.createdAt AS ts,
       ${accountKeySql("a.bankAccountId", "a.paymentMethod")} AS accountKey,
       a.amount AS amount, a.id AS incomeId,
       CASE WHEN a.referenceType IN ('sale', 'customerLedgerEntry') THEN a.referenceType ELSE 'income' END AS sourceType,
@@ -86,7 +93,7 @@ const buildLinesSql = ({ from, to }) => {
       AND (a.bankAccountId IS NOT NULL OR a.referenceType IS NULL OR a.referenceType NOT IN ('sale', 'customerLedgerEntry'))
 
     UNION ALL
-    SELECT 'B', p.id, ${PAYMENT_BUSINESS_DATE}, p.createdAt,
+    SELECT 'B', 'INCOME', p.id, ${PAYMENT_BUSINESS_DATE}, p.createdAt,
       ${accountKeySql("p.bankAccountId", "p.method")},
       p.amount, a.id, 'sale', a.referenceId,
       a.customerId, a.customerName, a.customerPhone, p.transactionRef, p.method,
@@ -96,7 +103,7 @@ const buildLinesSql = ({ from, to }) => {
     WHERE ${APPROVED_INCOME} AND a.bankAccountId IS NULL AND ${paymentDateCond}
 
     UNION ALL
-    SELECT 'C', a.id, a.entryDate, a.createdAt,
+    SELECT 'C', 'INCOME', a.id, a.entryDate, a.createdAt,
       CASE WHEN a.paymentMethod = 'Cash' THEN 'cash' ELSE 'unassigned' END,
       a.amount - ${salePaid}, a.id, 'sale', a.referenceId,
       a.customerId, a.customerName, a.customerPhone, NULL, a.paymentMethod,
@@ -106,7 +113,7 @@ const buildLinesSql = ({ from, to }) => {
       AND ABS(a.amount - ${salePaid}) >= ${TOLERANCE}
 
     UNION ALL
-    SELECT 'D', l.id, a.entryDate, a.createdAt,
+    SELECT 'D', 'INCOME', l.id, a.entryDate, a.createdAt,
       CAST(l.bankAccountId AS CHAR),
       l.amount, a.id, 'customerLedgerEntry', a.referenceId,
       a.customerId, a.customerName, a.customerPhone, cle.reference, a.paymentMethod,
@@ -117,7 +124,7 @@ const buildLinesSql = ({ from, to }) => {
     WHERE ${APPROVED_INCOME} AND a.referenceType = 'customerLedgerEntry' AND a.bankAccountId IS NULL AND ${entryDateCond}
 
     UNION ALL
-    SELECT 'E', a.id, a.entryDate, a.createdAt,
+    SELECT 'E', 'INCOME', a.id, a.entryDate, a.createdAt,
       CASE WHEN a.paymentMethod = 'Cash' THEN 'cash' ELSE 'unassigned' END,
       a.amount - ${ledgerSplit}, a.id, 'customerLedgerEntry', a.referenceId,
       a.customerId, a.customerName, a.customerPhone, cle.reference, a.paymentMethod,
@@ -125,7 +132,16 @@ const buildLinesSql = ({ from, to }) => {
     FROM account_entries a
     LEFT JOIN customer_ledger_entries cle ON cle.id = a.referenceId
     WHERE ${APPROVED_INCOME} AND a.referenceType = 'customerLedgerEntry' AND a.bankAccountId IS NULL AND ${entryDateCond}
-      AND ABS(a.amount - ${ledgerSplit}) >= ${TOLERANCE}`;
+      AND ABS(a.amount - ${ledgerSplit}) >= ${TOLERANCE}
+
+    UNION ALL
+    SELECT 'F', 'EXPENSE', a.id, a.entryDate, a.createdAt,
+      ${accountKeySql("a.bankAccountId", "a.paymentMethod")},
+      -a.amount, a.id, 'expense', a.id,
+      a.customerId, a.customerName, a.customerPhone, NULL, a.paymentMethod,
+      a.category, a.productName, a.description
+    FROM account_entries a
+    WHERE ${APPROVED_EXPENSE} AND ${entryDateCond}`;
 
   return { sql, replacements };
 };
@@ -203,7 +219,7 @@ const logReconciliation = async (range, statementTotal) => {
 
     const farFuture = "9999-12-31";
     const { sql, replacements } = buildLinesSql({ from: null, to: farFuture });
-    const [allLines] = await query(`SELECT COALESCE(SUM(l.amount), 0) AS total FROM (${sql}) l`, replacements);
+    const [allLines] = await query(`SELECT COALESCE(SUM(l.amount), 0) AS total FROM (${sql}) l WHERE l.entryType = 'INCOME'`, replacements);
     const allIncome = await incomeTotal("");
     if (Math.abs(toAmount(allLines.total) - allIncome) >= TOLERANCE) {
       logger.warn(
@@ -230,19 +246,31 @@ const getSummary = async (params) => {
   const { sql, replacements } = buildLinesSql(range);
 
   const [received, opening, [pending]] = await Promise.all([
-    query(`SELECT l.accountKey, COUNT(*) AS entries, SUM(l.amount) AS total FROM (${sql}) l GROUP BY l.accountKey`, replacements),
+    query(
+      `SELECT l.accountKey, COUNT(*) AS entries,
+         COALESCE(SUM(CASE WHEN l.entryType = 'INCOME' THEN l.amount END), 0) AS received,
+         COALESCE(SUM(CASE WHEN l.entryType = 'EXPENSE' THEN -l.amount END), 0) AS paid
+       FROM (${sql}) l GROUP BY l.accountKey`,
+      replacements
+    ),
     getOpeningBalances(range.from, accounts),
     query(
-      `SELECT COUNT(*) AS entries, COALESCE(SUM(a.amount), 0) AS total
+      `SELECT
+         COALESCE(SUM(a.entryType = 'INCOME'), 0) AS incomeEntries,
+         COALESCE(SUM(CASE WHEN a.entryType = 'INCOME' THEN a.amount END), 0) AS incomeTotal,
+         COALESCE(SUM(a.entryType = 'EXPENSE'), 0) AS expenseEntries,
+         COALESCE(SUM(CASE WHEN a.entryType = 'EXPENSE' THEN a.amount END), 0) AS expenseTotal
        FROM account_entries a
-       WHERE a.entryType = 'INCOME' AND a.status = 'PENDING' AND a.entryDate BETWEEN :from AND :to`,
+       WHERE a.status = 'PENDING' AND a.entryDate BETWEEN :from AND :to`,
       range
     ),
   ]);
-  const receivedByKey = new Map(received.map((r) => [r.accountKey, { entries: Number(r.entries), total: toAmount(r.total) }]));
+  const receivedByKey = new Map(
+    received.map((r) => [r.accountKey, { entries: Number(r.entries), received: toAmount(r.received), paid: toAmount(r.paid) }])
+  );
 
   const buildRow = (key, account, type) => {
-    const got = receivedByKey.get(key) || { entries: 0, total: 0 };
+    const got = receivedByKey.get(key) || { entries: 0, received: 0, paid: 0 };
     receivedByKey.delete(key);
     const openingBalance = opening.get(key) || 0;
     // The opening balance saved in Manage Bank Account Details, and what earlier entries add on
@@ -258,8 +286,9 @@ const getSummary = async (params) => {
       ...(account ? accountLabel(account) : { name: "Unassigned", last4: null, label: "Unassigned" }),
       isActive: account ? !!account.isActive : true,
       openingBalance,
-      received: got.total,
-      currentBalance: toAmount(openingBalance + got.total),
+      received: got.received,
+      paid: got.paid,
+      currentBalance: toAmount(openingBalance + got.received - got.paid),
       entries: got.entries,
     };
   };
@@ -270,16 +299,23 @@ const getSummary = async (params) => {
 
   // Lines still pointing at a bank row that no longer exists stay in the totals so the grand
   // total always matches Income, but they get no row of their own.
-  let orphan = { entries: 0, total: 0 };
-  for (const value of receivedByKey.values()) orphan = { entries: orphan.entries + value.entries, total: toAmount(orphan.total + value.total) };
+  let orphan = { entries: 0, received: 0, paid: 0 };
+  for (const value of receivedByKey.values()) {
+    orphan = {
+      entries: orphan.entries + value.entries,
+      received: toAmount(orphan.received + value.received),
+      paid: toAmount(orphan.paid + value.paid),
+    };
+  }
 
   const sum = (field) => toAmount(rows.reduce((acc, r) => acc + r[field], 0));
   const total = {
     openingBalance: sum("openingBalance"),
-    received: toAmount(sum("received") + unassigned.received + orphan.total),
+    received: toAmount(sum("received") + unassigned.received + orphan.received),
+    paid: toAmount(sum("paid") + unassigned.paid + orphan.paid),
     entries: rows.reduce((acc, r) => acc + r.entries, 0) + unassigned.entries + orphan.entries,
   };
-  total.currentBalance = toAmount(total.openingBalance + total.received);
+  total.currentBalance = toAmount(total.openingBalance + total.received - total.paid);
 
   await logReconciliation(range, total.received);
 
@@ -288,7 +324,9 @@ const getSummary = async (params) => {
     accounts: rows,
     unassigned: unassigned.entries > 0 ? unassigned : null,
     total,
-    pending: { entries: Number(pending.entries), total: toAmount(pending.total) },
+    // Income / expenses still waiting for Admin approval in the range — not counted above.
+    pending: { entries: Number(pending.incomeEntries), total: toAmount(pending.incomeTotal) },
+    pendingExpense: { entries: Number(pending.expenseEntries), total: toAmount(pending.expenseTotal) },
   };
 };
 
@@ -331,7 +369,7 @@ const getStatement = async (accountId, params, { paginate = true } = {}) => {
     : "";
 
   const ranked = `
-    SELECT l.*, CONCAT('INC-', LPAD(l.incomeId, GREATEST(5, CHAR_LENGTH(l.incomeId)), '0')) AS receiptNo,
+    SELECT l.*, CONCAT(IF(l.entryType = 'EXPENSE', 'EXP-', 'INC-'), LPAD(l.incomeId, GREATEST(5, CHAR_LENGTH(l.incomeId)), '0')) AS receiptNo,
       CAST(:openingBalance AS DECIMAL(14, 2)) + SUM(l.amount) OVER (
         ORDER BY l.date, l.ts, l.branch, l.lineId ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
       ) AS runningBalance
@@ -349,15 +387,23 @@ const getStatement = async (accountId, params, { paginate = true } = {}) => {
 
   const [[totals], rows] = await Promise.all([
     query(
-      `SELECT COUNT(*) AS entries, COALESCE(SUM(r.amount), 0) AS received,
+      `SELECT COUNT(*) AS entries,
+         COALESCE(SUM(CASE WHEN r.entryType = 'INCOME' THEN r.amount END), 0) AS received,
+         COALESCE(SUM(CASE WHEN r.entryType = 'EXPENSE' THEN -r.amount END), 0) AS paid,
          SUM(${search ? "CASE WHEN (r.customerName LIKE :term OR r.customerPhone LIKE :term OR r.reference LIKE :term OR r.receiptNo LIKE :term) THEN 1 ELSE 0 END" : "1"}) AS matched
        FROM (${ranked}) r`,
       allReplacements
     ),
-    query(`SELECT r.* FROM (${ranked}) r ${searchCond} ORDER BY r.date, r.ts, r.branch, r.lineId ${pageSql}`, allReplacements),
+    // Newest first. runningBalance was already computed chronologically in `ranked`, so each row
+    // still shows the balance right after that entry.
+    query(
+      `SELECT r.* FROM (${ranked}) r ${searchCond} ORDER BY r.date DESC, r.ts DESC, r.branch DESC, r.lineId DESC ${pageSql}`,
+      allReplacements
+    ),
   ]);
 
   const received = toAmount(totals.received);
+  const paid = toAmount(totals.paid);
   const matched = Number(totals.matched) || 0;
 
   // Display name per accountKey, for the All Accounts "Account" column.
@@ -371,13 +417,16 @@ const getStatement = async (accountId, params, { paginate = true } = {}) => {
     range,
     openingBalance,
     received,
+    paid,
     entries: Number(totals.entries) || 0,
-    closingBalance: toAmount(openingBalance + received),
+    closingBalance: toAmount(openingBalance + received - paid),
     rows: rows.map((r) => ({
       lineId: `${r.branch}${r.lineId}`,
+      entryType: r.entryType,
       date: r.date,
       receiptNo: r.receiptNo,
       reference: r.reference,
+      // The Income entry, or for an expense line the Expense entry (same account_entries id).
       incomeId: r.incomeId,
       sourceType: r.sourceType,
       sourceId: r.sourceId,
@@ -389,7 +438,10 @@ const getStatement = async (accountId, params, { paginate = true } = {}) => {
       productName: r.productName,
       notes: r.notes,
       accountId: r.accountKey,
+      // Signed: positive = money in (credit), negative = money out (debit) for an expense.
       amount: toAmount(r.amount),
+      credit: r.entryType === "INCOME" ? toAmount(r.amount) : 0,
+      debit: r.entryType === "EXPENSE" ? toAmount(-r.amount) : 0,
       runningBalance: toAmount(r.runningBalance),
     })),
     meta: paginate

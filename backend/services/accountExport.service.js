@@ -67,7 +67,11 @@ const sumAmount = (rows) => rows.reduce((sum, r) => sum + Number(r.amount || 0),
 
 // Numeric value of an isAmount column for a data row (Excel writes it as a number). Defaults to
 // row.amount; a column can read another field via `value` (e.g. Bank Statement's running balance).
-const amountOf = (column, row) => Number((column.value ? column.value(row) : row.amount) || 0);
+// A `value` returning null leaves the cell empty.
+const amountOf = (column, row) => {
+  const v = column.value ? column.value(row) : row.amount;
+  return v === null ? "" : Number(v || 0);
+};
 
 // Optional extra bold rows above/below the data (e.g. Bank Statement's Opening/Closing Balance):
 // each { label, values: { [columnKey]: number | string } }. The label goes in the first column.

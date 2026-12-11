@@ -19,7 +19,8 @@ const amountColumn = (key, header, value, pdfWidth = 85) => ({
   numFmt: INR_NUM_FMT,
   format: formatINR,
   value,
-  get: (r) => formatINR(value(r)),
+  // null = leave the cell blank (e.g. the Debit cell of an income line).
+  get: (r) => (value(r) === null ? "" : formatINR(value(r))),
 });
 
 const describePeriod = ({ from, to }) => `Period: ${formatDate(from)} to ${formatDate(to)}`;
@@ -46,13 +47,21 @@ exports.exportSummary = async (req, res) => {
       {
         title: "Bank Statement Summary",
         filePrefix: "bank-statement-summary",
-        filtersText: `${describePeriod(summary.range)} | Approved income only${
-          summary.pending.entries ? ` (${summary.pending.entries} pending entries, INR ${formatINR(summary.pending.total)}, not included)` : ""
-        }`,
+        filtersText: [
+          describePeriod(summary.range),
+          "Approved entries only",
+          summary.pending.entries ? `${summary.pending.entries} pending income (INR ${formatINR(summary.pending.total)}) not included` : null,
+          summary.pendingExpense.entries
+            ? `${summary.pendingExpense.entries} pending expenses (INR ${formatINR(summary.pendingExpense.total)}) not included`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" | "),
         columns: [
-          { key: "account", header: "Account", width: 30, pdfWidth: 250, get: (r) => r.label },
+          { key: "account", header: "Account", width: 30, pdfWidth: 210, get: (r) => r.label },
           amountColumn("openingBalance", "Opening Balance (INR)", (r) => r.openingBalance, 125),
-          amountColumn("received", "Received (INR)", (r) => r.received, 125),
+          amountColumn("received", "Received (INR)", (r) => r.received, 120),
+          amountColumn("paid", "Paid (INR)", (r) => r.paid, 120),
           amountColumn("currentBalance", "Current Balance (INR)", (r) => r.currentBalance, 125),
           { key: "entries", header: "Entries", width: 10, pdfWidth: 70, align: "right", get: (r) => String(r.entries) },
         ],
@@ -99,14 +108,15 @@ exports.exportStatement = async (req, res) => {
         key: "description",
         header: "Description",
         width: 36,
-        pdfWidth: isAll ? 186 : 266,
+        pdfWidth: isAll ? 160 : 240,
         get: (r) => [r.category, r.method, r.productName].filter(Boolean).join(" · "),
       },
       ...(isAll
         ? [{ key: "account", header: "Account", width: 18, pdfWidth: 80, get: (r) => statement.accountLabels?.[r.accountId] || r.accountId }]
         : []),
-      amountColumn("amount", "Credit (INR)", (r) => r.amount, 90),
-      amountColumn("runningBalance", "Balance (INR)", (r) => r.runningBalance, 90),
+      amountColumn("credit", "Credit (INR)", (r) => r.credit || null, 70),
+      amountColumn("debit", "Debit (INR)", (r) => r.debit || null, 70),
+      amountColumn("runningBalance", "Balance (INR)", (r) => r.runningBalance, 82),
     ];
 
     return await exportAccountEntries(
@@ -122,13 +132,17 @@ exports.exportStatement = async (req, res) => {
           .filter(Boolean)
           .join(" | "),
         columns,
-        leadingRows: [{ label: "Opening Balance", values: { runningBalance: statement.openingBalance } }],
+        // Rows are newest first, so the statement reads top-down from the closing balance back to the opening.
+        leadingRows: [{ label: "Closing Balance", values: { runningBalance: statement.closingBalance } }],
         trailingRows: [
+          { label: "Opening Balance", values: { runningBalance: statement.openingBalance } },
           {
-            label: search ? `Total credits (${statement.rows.length} matching entries)` : `Total credits (${statement.rows.length} entries)`,
-            values: { amount: statement.rows.reduce((sum, r) => sum + r.amount, 0) },
+            label: `Totals (${statement.rows.length} ${search ? "matching " : ""}entries)`,
+            values: {
+              credit: statement.rows.reduce((sum, r) => sum + r.credit, 0),
+              debit: statement.rows.reduce((sum, r) => sum + r.debit, 0),
+            },
           },
-          { label: "Closing Balance", values: { runningBalance: statement.closingBalance } },
         ],
         rows: statement.rows,
         showTotal: false,

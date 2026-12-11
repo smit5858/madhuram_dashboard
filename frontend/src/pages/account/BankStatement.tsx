@@ -63,9 +63,15 @@ const AccountCard = ({
         <ArrowRight className="h-4 w-4 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-[#3d6fe0]" />
       </div>
 
-      <div>
-        <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Received</p>
-        <p className={`text-xl font-bold ${isUnassigned ? "text-amber-800" : "text-slate-900"}`}>{formatINR(account.received)}</p>
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Received</p>
+          <p className={`text-lg font-bold ${isUnassigned ? "text-amber-800" : "text-emerald-700"}`}>{formatINR(account.received)}</p>
+        </div>
+        <div>
+          <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Paid (Expense)</p>
+          <p className={`text-lg font-bold ${isUnassigned ? "text-amber-800" : "text-rose-600"}`}>{formatINR(account.paid)}</p>
+        </div>
       </div>
 
       <dl className="grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-[11px]">
@@ -75,7 +81,7 @@ const AccountCard = ({
           {!isUnassigned && account.broughtForward !== 0 && (
             <dd
               className="text-[10px] leading-tight text-slate-400"
-              title="Opening balance at the start of this period = saved opening balance + entries received before it"
+              title="Opening balance at the start of this period = saved opening balance + money in − money out before it"
             >
               {formatINR(account.savedOpeningBalance)} set + {formatINR(account.broughtForward)} b/f
             </dd>
@@ -164,7 +170,7 @@ const BankStatement = () => {
         <div>
           <h2 className="text-base font-bold text-slate-900">Bank Statement</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Approved income split by the bank account or cash it was received in
+            Approved income and expenses split by the bank account or cash they went through
             {summary && (
               <>
                 {" "}
@@ -175,10 +181,17 @@ const BankStatement = () => {
             {isFetching && !isLoading && <span className="ml-2 text-slate-400">(refreshing…)</span>}
           </p>
         </div>
-        {summary && summary.pending.entries > 0 && (
-          <p className="inline-flex items-center gap-1.5 self-start rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-800 sm:self-auto">
+        {summary && (summary.pending.entries > 0 || summary.pendingExpense.entries > 0) && (
+          <p className="inline-flex flex-wrap items-center gap-1.5 self-start rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-800 sm:self-auto">
             <Info className="h-3.5 w-3.5" />
-            {summary.pending.entries} pending {summary.pending.entries === 1 ? "entry" : "entries"} ({formatINR(summary.pending.total)}) not included
+            {[
+              summary.pending.entries > 0 && `${summary.pending.entries} pending income (${formatINR(summary.pending.total)})`,
+              summary.pendingExpense.entries > 0 &&
+                `${summary.pendingExpense.entries} pending ${summary.pendingExpense.entries === 1 ? "expense" : "expenses"} (${formatINR(summary.pendingExpense.total)})`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}{" "}
+            not included
           </p>
         )}
       </div>
@@ -209,7 +222,7 @@ const BankStatement = () => {
         </div>
       ) : (
         <>
-          {/* Grand total: every bank + Cash (+ Unassigned, so it always matches approved Income). */}
+          {/* Grand total: every bank + Cash (+ Unassigned, so it always matches approved Income / Expense). */}
           <button
             type="button"
             onClick={() => openStatement("all")}
@@ -221,14 +234,24 @@ const BankStatement = () => {
               </span>
               <div>
                 <p className="text-xs font-medium uppercase tracking-wide text-blue-100">Total (all banks + cash)</p>
-                <p className="text-2xl font-bold">{formatINR(summary.total.received)}</p>
-                <p className="text-[11px] text-blue-100">received in {summary.total.entries} {summary.total.entries === 1 ? "entry" : "entries"}</p>
+                <p className="text-2xl font-bold">{formatINR(summary.total.currentBalance)}</p>
+                <p className="text-[11px] text-blue-100">
+                  current balance · {summary.total.entries} {summary.total.entries === 1 ? "entry" : "entries"} in this period
+                </p>
               </div>
             </div>
-            <dl className="grid grid-cols-2 gap-6 text-xs">
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-4">
               <div>
                 <dt className="text-blue-100">Opening Balance</dt>
                 <dd className="text-base font-semibold">{formatINR(summary.total.openingBalance)}</dd>
+              </div>
+              <div>
+                <dt className="text-blue-100">Received</dt>
+                <dd className="text-base font-semibold">+ {formatINR(summary.total.received)}</dd>
+              </div>
+              <div>
+                <dt className="text-blue-100">Paid (Expense)</dt>
+                <dd className="text-base font-semibold">− {formatINR(summary.total.paid)}</dd>
               </div>
               <div>
                 <dt className="text-blue-100">Current Balance</dt>
