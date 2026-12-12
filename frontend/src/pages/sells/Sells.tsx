@@ -448,7 +448,7 @@ const Sells = () => {
   // Snapshot of each existing line's quantity/price as loaded into Edit — lets handleSubmit
   // diff against the live `items` state and only send updateSaleItem for lines the user
   // actually changed.
-  const [originalItemsById, setOriginalItemsById] = useState<Record<number, { quantity: number; sellingPrice: number; notes?: string }>>({});
+  const [originalItemsById, setOriginalItemsById] = useState<Record<number, { productId?: number; quantity: number; sellingPrice: number; notes?: string }>>({});
   // Existing lines the user removed in Edit — cancelled on the backend when the form is saved.
   const [removedItemIds, setRemovedItemIds] = useState<number[]>([]);
 
@@ -871,7 +871,10 @@ const Sells = () => {
         Object.fromEntries(
           activeSaleItems
             .filter((i) => i.id != null)
-            .map((i) => [i.id as number, { quantity: Number(i.quantity), sellingPrice: Number(i.sellingPrice), notes: i.notes || undefined }])
+            .map((i) => [
+              i.id as number,
+              { productId: Number(i.productId), quantity: Number(i.quantity), sellingPrice: Number(i.sellingPrice), notes: i.notes || undefined },
+            ])
         )
       );
     } else {
@@ -1104,6 +1107,22 @@ const Sells = () => {
           const newQuantity = Number(row.quantity);
           const newPrice = Number(row.sellingPrice) || 0;
           const newNotes = row.notes?.trim() || "";
+          // Product changed on a saved line → swap (one backend transaction covers qty/price too).
+          if (original?.productId && Number(row.productId) !== original.productId) {
+            await saleService.swapSaleItem(saleId, row.id, {
+              productId: Number(row.productId),
+              quantity: newQuantity,
+              sellingPrice: newPrice,
+              notes: newNotes || undefined,
+            });
+            const savedId = row.id;
+            const savedProductId = Number(row.productId);
+            setOriginalItemsById((prev) => ({
+              ...prev,
+              [savedId]: { productId: savedProductId, quantity: newQuantity, sellingPrice: newPrice, notes: newNotes || undefined },
+            }));
+            continue;
+          }
           const quantityChanged = original && newQuantity !== original.quantity;
           const priceChanged = original && newPrice !== original.sellingPrice;
           const notesChanged = original && newNotes !== (original.notes || "");
@@ -1118,7 +1137,7 @@ const Sells = () => {
               },
             });
             const savedId = row.id;
-            setOriginalItemsById((prev) => ({ ...prev, [savedId]: { quantity: newQuantity, sellingPrice: newPrice, notes: newNotes || undefined } }));
+            setOriginalItemsById((prev) => ({ ...prev, [savedId]: { ...prev[savedId], quantity: newQuantity, sellingPrice: newPrice, notes: newNotes || undefined } }));
           }
         }
         // Removed lines last, so a sale whose old line is replaced by a new one is never empty.
@@ -2259,10 +2278,10 @@ const Sells = () => {
                               products={productsListForPicker}
                               value={row.productId}
                               onChange={(productId) => handleProductSelect(index, productId)}
-                              disabled={!!row.id}
+                              disabled={!!row.isDispatched}
                               isLoading={isProductsLoading}
                               fallbackLabel={row.productName}
-                              title={row.id ? "An existing line's product can't be changed — add a new product row instead" : undefined}
+                              title={row.isDispatched ? "Dispatched. Use Return or Exchange." : undefined}
                             />
                           )}
                         </div>

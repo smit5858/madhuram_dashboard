@@ -1937,6 +1937,189 @@ const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, not
   }
 };
 
+// Replaces product A with product B on one sale line before dispatch, in one transaction: releases
+// A's reservation and frees any serials picked for it (RELEASE history), reserves B (backordering
+// what isn't in stock), points the line's courier row at B (WAITING_FOR_STOCK when B is short),
+// and shifts the sale total / ledger debit / Income entry by the change in line value. The line
+// keeps its id, so its courier row and history stay attached. Refused once dispatched.
+const swapOrderItem = async ({ saleId, saleItemId, productId, quantity, sellingPrice, notes, userId }) => {
+  const t = await sequelize.transaction();
+  let incomeEntryDate = null;
+  let oldProductId = null;
+  try {
+    const sale = await Sale.findByPk(saleId, { transaction: t, lock: true });
+    if (!sale) {
+      const err = new Error("Sale not found");
+      err.statusCode = 404;
+      throw err;
+    }
+    if (sale.status === "CANCELLED") {
+      const err = new Error("Cannot change a cancelled sale");
+      err.statusCode = 400;
+      throw err;
+    }
+    const item = await SaleItem.findOne({ where: { id: saleItemId, saleId }, transaction: t, lock: true });
+    if (!item) {
+      const err = new Error("Order item not found");
+      err.statusCode = 404;
+      throw err;
+    }
+    if (item.fulfillmentStatus === "CANCELLED") {
+      const err = new Error("Cannot change a removed order item");
+      err.statusCode = 400;
+      throw err;
+    }
+    await assertLineNotDispatched(item, { transaction: t });
+    // Anything already delivered (e.g. a SOFTWARE line, fulfilled at once) can't be swapped either.
+    if ((item.fulfilledQuantity || 0) > 0) {
+      const err = new Error(DISPATCHED_ITEM_MESSAGE);
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const newProductId = parseInt(productId);
+    if (!newProductId) {
+      const err = new Error("A valid productId is required");
+      err.statusCode = 400;
+      throw err;
+    }
+    if (newProductId === item.productId) {
+      const err = new Error("Pick a different product to swap to");
+      err.statusCode = 400;
+      throw err;
+    }
+    const newQuantity = quantity === undefined ? item.quantity : parseInt(quantity);
+    if (!newQuantity || newQuantity < 1) {
+      const err = new Error("quantity must be at least 1");
+      err.statusCode = 400;
+      throw err;
+    }
+    const newProduct = await Product.findByPk(newProductId, { transaction: t, lock: true });
+    if (!newProduct) {
+      const err = new Error(`Product ID ${newProductId} not found`);
+      err.statusCode = 404;
+      throw err;
+    }
+    const oldProduct = await Product.findByPk(item.productId, { transaction: t });
+    oldProductId = item.productId;
+    const oldValue = lineValue(item);
+
+    // 1. Release A — reservation and every serial picked for it.
+    if (item.allocatedQuantity > 0) {
+      await inventoryService.releaseReservation(
+        {
+          productId: oldProductId,
+          saleItemId: item.id,
+          quantity: item.allocatedQuantity,
+          userId,
+          reason: `Product swapped to ${newProduct.name} — released ${item.allocatedQuantity} unit(s) of ${oldProduct ? oldProduct.name : "#" + oldProductId} from sale item #${item.id}`,
+          clearSerials: true,
+        },
+        { transaction: t }
+      );
+    }
+
+    // 2. The line now stands for B, nothing reserved yet.
+    item.productId = newProductId;
+    item.quantity = newQuantity;
+    if (sellingPrice !== undefined) item.sellingPrice = parseFloat(sellingPrice) || 0;
+    if (notes !== undefined) item.notes = notes ? String(notes).trim() : null;
+    item.allocatedQuantity = 0;
+    item.backorderedQuantity = 0;
+    await item.save({ transaction: t });
+
+    // 3. Reserve B (short → backordered; the courier row waits for stock).
+    const reserveResult = await inventoryService.reserveStock(
+      { productId: newProductId, saleItemId: item.id, quantity: newQuantity, userId },
+      { transaction: t }
+    );
+    item.allocatedQuantity = reserveResult.allocated;
+    item.backorderedQuantity = reserveResult.backordered;
+    item.fulfillmentStatus = inventoryService.computeItemFulfillmentStatus(item);
+    await item.save({ transaction: t });
+    await inventoryService.refreshSerialReview([item.id], { transaction: t });
+
+    // 4. The line's courier row follows the product.
+    const ready = item.backorderedQuantity === 0;
+    const courier = await Courier.findOne({ where: { saleItemId: item.id, status: { [Op.ne]: "CANCELLED" } }, transaction: t });
+    if (shipsViaCourier(newProduct)) {
+      if (courier) {
+        courier.productName = newProduct.name;
+        courier.quantity = newQuantity;
+        courier.serialNumber = null;
+        courier.status = ready ? "PENDING" : "WAITING_FOR_STOCK";
+        courier.productStockStatus = ready ? "IN_STOCK" : "OUT_OF_STOCK";
+        await courier.save({ transaction: t });
+      } else {
+        // A swapped-in physical line needs its courier row — unless this is a Lead's placeholder
+        // sale before its first save (ensureCourierEntriesForSale creates them all then).
+        const anyActiveCourier = await Courier.findOne({ where: { saleId: sale.id, status: { [Op.ne]: "CANCELLED" } }, transaction: t });
+        if (anyActiveCourier || !sale.leadId) {
+          await Courier.create(
+            {
+              customerName: sale.customerName,
+              name: sale.customerName,
+              address: sale.fromAddress || null,
+              pincode: sale.pincode || null,
+              city: sale.city || null,
+              mobileNo: sale.customerNumber,
+              phone: sale.customerNumber,
+              productName: newProduct.name,
+              quantity: newQuantity,
+              pending: true,
+              status: ready ? "PENDING" : "WAITING_FOR_STOCK",
+              productStockStatus: ready ? "IN_STOCK" : "OUT_OF_STOCK",
+              courierName: sale.courierName || null,
+              trackId: null,
+              entryDate: dayjs().format("YYYY-MM-DD"),
+              direction: "OUT",
+              userId,
+              saleId: sale.id,
+              saleItemId: item.id,
+              shipmentGroupId: (anyActiveCourier && anyActiveCourier.shipmentGroupId) || `SALE-${sale.id}`,
+              shipmentType: "SHIP_COMPLETE",
+              note: item.notes || null,
+            },
+            { transaction: t }
+          );
+          if (!anyActiveCourier) await syncSaleCourierCharge(sale.id, { transaction: t });
+        }
+      }
+      const groupId = (courier && courier.shipmentGroupId) || `SALE-${sale.id}`;
+      if (ready) await inventoryService.tryFulfillReadyGroup(groupId, { userId, transaction: t });
+    } else {
+      // SOFTWARE never ships: drop the courier row and fulfil directly, as when it's added.
+      if (courier) {
+        const hadCharge = (parseFloat(courier.charge) || 0) > 0;
+        courier.status = "CANCELLED";
+        courier.pending = false;
+        await courier.save({ transaction: t });
+        await recalculateCourierChargeForDates([courier.entryDate], { transaction: t });
+        if (hadCharge) await syncSaleCourierCharge(sale.id, { transaction: t });
+      }
+      if (item.allocatedQuantity > 0) {
+        await inventoryService.fulfillStock(
+          { productId: newProductId, saleItemId: item.id, quantity: item.allocatedQuantity, userId },
+          { transaction: t }
+        );
+      }
+    }
+
+    // 5. Money.
+    await inventoryService.recomputeSaleFulfillmentStatus(sale.id, { transaction: t });
+    await item.reload({ transaction: t });
+    incomeEntryDate = await applySaleLineValueChange(sale.id, lineValue(item) - oldValue, { userId, transaction: t });
+
+    await t.commit();
+    if (incomeEntryDate) await recalculateDay(incomeEntryDate);
+    await sweepBackordersAfterCommit([oldProductId]);
+    return { ...item.toJSON(), productName: newProduct.name, productType: newProduct.productType };
+  } catch (err) {
+    if (!t.finished) await t.rollback();
+    throw err;
+  }
+};
+
 // Mirrors a Sale's own courierCharge onto its Outgoing Courier rows so it shows up in
 // Courier → Outgoing Courier and in the monthly Courier Charge total (courierCharge.service.js,
 // a SUM over Courier.charge). A sale's charge is one charge for the whole shipment, but a
@@ -2058,6 +2241,7 @@ module.exports = {
   quickAddProduct,
   addOrderItem,
   updateOrderItem,
+  swapOrderItem,
   ensureCourierEntriesForSale,
   isLineDispatched,
   syncSaleCourierCharge,

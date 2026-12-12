@@ -642,6 +642,28 @@ exports.updateSaleItem = async (req, res) => {
   }
 };
 
+// POST /sells/:id/items/:itemId/swap — replaces the line's product before dispatch (see
+// orderService.swapOrderItem).
+exports.swapSaleItem = async (req, res) => {
+  try {
+    const owned = await findOwnedSale(req, res, "Forbidden: You do not have permission to update this sale");
+    if (!owned) return;
+    const { productId, quantity, sellingPrice, notes } = req.body || {};
+    const item = await orderService.swapOrderItem({
+      saleId: owned.id,
+      saleItemId: req.params.itemId,
+      productId,
+      quantity,
+      sellingPrice,
+      notes,
+      userId: req.user.id,
+    });
+    return res.status(200).json({ success: true, message: "Product swapped", data: item });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
 const CANCEL_REASON_MIN = 5;
 const CANCEL_REASON_MAX = 500;
 

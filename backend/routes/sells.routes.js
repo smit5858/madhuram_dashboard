@@ -40,6 +40,7 @@ router.delete("/:id/payments/:paymentId", authenticate, authorize("/sells", "upd
 router.post("/:id/items", authenticate, authorize("/sells", "update"), realtime("item_added"), saleController.addSaleItem);
 router.put("/:id/items/:itemId", authenticate, authorize("/sells", "update"), realtime("item_updated"), saleController.updateSaleItem);
 router.post("/:id/items/:itemId/return", authenticate, authorize("/sells", "update"), realtime("item_returned"), saleController.returnOrderItem);
+router.post("/:id/items/:itemId/swap", authenticate, authorize("/sells", "update"), realtime("item_swapped"), saleController.swapSaleItem);
 router.post("/:id/items/:itemId/cancel", authenticate, authorize("/sells", "update"), realtime("item_cancelled"), saleController.cancelOrderItem);
 
 router.get("/:id/serials", authenticate, canReadSerials, saleController.getSaleSerials);

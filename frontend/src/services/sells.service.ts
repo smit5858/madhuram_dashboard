@@ -404,6 +404,14 @@ const updateSaleItem = (
   data: { quantity?: number; sellingPrice?: number; notes?: string }
 ) => httpService.put<{ success: boolean; message: string; data: SaleItemData }>(`/sells/${saleId}/items/${itemId}`, data);
 
+// Replaces a line's product before dispatch (stock of the old product released, the new one
+// reserved, courier row updated, sale total adjusted). Refused once dispatched.
+const swapSaleItem = (
+  saleId: number,
+  itemId: number,
+  data: { productId: number; quantity: number; sellingPrice: number; notes?: string }
+) => httpService.post<{ success: boolean; message: string; data: SaleItemData }>(`/sells/${saleId}/items/${itemId}/swap`, data);
+
 // Removes a line from a sale before dispatch — releases its stock/serials, cancels its courier row
 // and takes its value off the sale total. Refused once dispatched ("Use Return or Exchange").
 const cancelSaleItem = (saleId: number, itemId: number, data: { reason?: string } = {}) =>
@@ -455,4 +463,5 @@ export default {
   addSaleItem,
   updateSaleItem,
   cancelSaleItem,
+  swapSaleItem,
 };
