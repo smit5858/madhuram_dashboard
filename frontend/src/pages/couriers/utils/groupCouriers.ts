@@ -26,6 +26,8 @@ export const groupOutgoingCouriers = (couriers: CourierData[]): CourierGroup[] =
     const groups = new Map<string, CourierGroup>();
 
     for (const courier of couriers) {
+        // Cancelled rows (removed sale lines) are never part of a shipment.
+        if (courier.status === "CANCELLED") continue;
         const key = courier.saleId ? `sale-${courier.saleId}` : `manual-${courier.id}`;
 
         const existing = groups.get(key);

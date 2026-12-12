@@ -585,15 +585,10 @@ const CourierEditModal = ({ courier, direction, onClose }: CourierEditModalProps
                                                             )}
                                                         </div>
                                                     )}
-                                                    {row.isNonInventory ? (
-                                                        <div className="mt-2">
-                                                            <Field
-                                                                name={`freeSerialsByItem.${row.saleItemId}`}
-                                                                label="Serial Number (optional)"
-                                                                placeholder="Leave empty if none"
-                                                                component={FormikInput}
-                                                            />
-                                                        </div>
+                                                    {/* Quick Add / Other products have no serial tracking. A serial
+                                                        typed here in the past is still shown (and kept on save). */}
+                                                    {row.isNonInventory && row.serialNumber ? (
+                                                        <p className="mt-2 text-xs text-slate-500">Serial Number: {row.serialNumber}</p>
                                                     ) : !row.isSerialized ? (
                                                         <p className="mt-2 text-xs text-slate-400">Serial Number: Not Required</p>
                                                     ) : row.requiredSerialCount === 0 ? (

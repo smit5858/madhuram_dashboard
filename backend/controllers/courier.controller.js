@@ -148,6 +148,9 @@ const EXPORT_SALE_ITEM_INCLUDE = {
  */
 const applyCourierFilters = async (scopeWhere, query) => {
   const where = { ...scopeWhere };
+  // A Cancelled row belongs to a removed sale line or a cancelled sale — never shown in the
+  // courier screens (list, export, sibling view), and never counted in a sale's product list.
+  where[Op.and] = [...(where[Op.and] || []), { status: { [Op.ne]: "CANCELLED" } }];
 
   if (query.direction === "IN" || query.direction === "OUT") {
     where.direction = query.direction;
@@ -206,7 +209,6 @@ const applyCourierFilters = async (scopeWhere, query) => {
         ),
       };
     }
-    where[Op.and] = [...(where[Op.and] || []), { status: { [Op.ne]: "CANCELLED" } }];
   }
 
   // entryDate is DATEONLY — plain 'YYYY-MM-DD' string comparison is sufficient, no
@@ -748,6 +750,10 @@ exports.updateCourier = async (req, res) => {
       await t.rollback();
       return res.status(404).json({ success: false, message: "Courier not found" });
     }
+    if (courier.status === "CANCELLED") {
+      await t.rollback();
+      return res.status(409).json({ success: false, message: "This courier entry was cancelled with its sale line and can't be edited" });
+    }
 
     // Backend enforces scope
     const allowed = await verifyScope(courier, user);
@@ -927,7 +933,9 @@ exports.updateCourierBySale = async (req, res) => {
         .json({ success: false, message: "status \"WAITING_FOR_STOCK\" is system-managed and cannot be set directly" });
     }
 
-    const groupRows = await Courier.findAll({ where: { saleId }, transaction: t, lock: true });
+    // Cancelled rows (removed sale lines) are left alone — a sale-wide status change used to set
+    // them back to the new status, bringing a removed product back into the shipment.
+    const groupRows = await Courier.findAll({ where: { saleId, status: { [Op.ne]: "CANCELLED" } }, transaction: t, lock: true });
     if (groupRows.length === 0) {
       await t.rollback();
       return res.status(404).json({ success: false, message: "No courier records found for this sale" });
@@ -1017,7 +1025,7 @@ exports.updateCourierBySale = async (req, res) => {
     }
 
     const updated = await Courier.findAll({
-      where: { saleId },
+      where: { saleId, status: { [Op.ne]: "CANCELLED" } },
       include: [{ model: User, attributes: ["id", "name", "email"] }, SALE_ITEM_INCLUDE, SALE_INCLUDE],
     });
 
@@ -1212,7 +1220,7 @@ exports.updateShipmentType = async (req, res) => {
     }
 
     const groupRows = await Courier.findAll({
-      where: { shipmentGroupId: courier.shipmentGroupId },
+      where: { shipmentGroupId: courier.shipmentGroupId, status: { [Op.ne]: "CANCELLED" } },
       transaction: t,
       lock: true,
     });

@@ -641,6 +641,14 @@ const Sells = () => {
     },
   });
 
+  // A sale edit (remove / swap / quantity / add, or the header save) changes its courier rows —
+  // refresh every courier view now instead of waiting for a reload.
+  const invalidateCourierViews = () => {
+    for (const key of ["couriers", "courier-charge", "courier-edit-sale-detail", "courier-serials", "courier-view-siblings", "courier-view-serials"]) {
+      queryClient.invalidateQueries({ queryKey: [key] });
+    }
+  };
+
   // Mutation: Update Sale
   const updateSaleMutation = useMutation({
     mutationFn: ({ id, data }: { id: number; data: Omit<Partial<SaleData>, "payments"> & { payments?: PaymentEntry[] } }) =>
@@ -650,6 +658,7 @@ const Sells = () => {
       queryClient.invalidateQueries({ queryKey: ["sells"] });
       queryClient.invalidateQueries({ queryKey: ["sells-totals"] });
       queryClient.invalidateQueries({ queryKey: ["customers"] });
+      invalidateCourierViews();
       closeModal();
     },
     onError: (err: ApiErrorLike) => {
@@ -1148,9 +1157,12 @@ const Sells = () => {
       } catch (caught) {
         const err = caught as ApiErrorLike;
         toast.error(err.response?.data?.message || err.message || "Failed to update product items");
+        // Lines saved before the failure already changed their courier rows.
+        invalidateCourierViews();
         return;
       }
       queryClient.invalidateQueries({ queryKey: ["products"] });
+      invalidateCourierViews();
 
       // Update existing sale
       updateSaleMutation.mutate({
@@ -1301,6 +1313,12 @@ const Sells = () => {
 
   // Helper: Fulfillment / Stock indicator badge — reads the backend's real
   // allocated/fulfilled/backordered counters, not the removed shortage fields.
+  // Lines removed in Edit (cancelled) are hidden; a cancelled sale still lists all its lines.
+  const visibleSaleItems = (saleItems: SaleItemData[]) => {
+    const active = saleItems.filter((i) => i.fulfillmentStatus !== "CANCELLED");
+    return active.length > 0 ? active : saleItems;
+  };
+
   const renderItemStockIndicator = (item: SaleItemData) => {
     const status = item.fulfillmentStatus;
     const backordered = item.backorderedQuantity || 0;
@@ -1681,7 +1699,7 @@ const Sells = () => {
 
                   {sell.items && sell.items.length > 0 && (
                     <div className="mt-2 space-y-1">
-                      {sell.items.map((item, i) => (
+                      {visibleSaleItems(sell.items).map((item, i) => (
                         <div key={i} className="flex flex-wrap items-center gap-1.5 text-xs">
                           <span className="font-medium text-slate-800">
                             {item.Product?.name || item.productName || `Product #${item.productId}`}
@@ -1795,7 +1813,7 @@ const Sells = () => {
                     <td className="px-4 py-3.5 max-w-xs">
                       {sell.items && sell.items.length > 0 ? (
                         <div className="flex flex-col gap-1">
-                          {sell.items.map((item, i) => (
+                          {visibleSaleItems(sell.items).map((item, i) => (
                             <div
                               key={i}
                               className="flex items-center gap-1.5 flex-wrap"
