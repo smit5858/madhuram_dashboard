@@ -367,6 +367,49 @@ const releaseReservation = async ({ productId, saleItemId, quantity, userId, rea
   });
 };
 
+// Un-picks every serial a line holds (RESERVED -> AVAILABLE) without changing how many units it
+// has reserved — the Courier Worker picks again. Logs RELEASE serial history and a zero-count
+// RELEASE stock movement. No-op when nothing is picked.
+const clearPickedSerials = async ({ saleItemId, userId, reason }, { transaction } = {}) => {
+  return withTransaction(transaction, async (t) => {
+    const units = await SerialUnit.findAll({ where: { saleItemId, status: "RESERVED" }, transaction: t, lock: true });
+    if (units.length === 0) return 0;
+    const item = await SaleItem.findByPk(saleItemId, { attributes: ["id", "saleId", "productId"], transaction: t });
+    for (const unit of units) {
+      unit.status = "AVAILABLE";
+      unit.saleItemId = null;
+      Object.assign(unit, CLEAR_PICK_FIELDS);
+      await unit.save({ transaction: t });
+    }
+    await logSerialHistory(
+      units.map((u) => ({
+        serialId: u.id,
+        productId: u.productId,
+        saleId: item ? item.saleId : null,
+        saleItemId,
+        action: "RELEASE",
+        fromSerial: u.serialNumber,
+        userId: userId || null,
+      })),
+      { transaction: t }
+    );
+    await StockMovement.create(
+      {
+        productId: units[0].productId,
+        type: "RELEASE",
+        quantity: 0,
+        reservedDelta: 0,
+        referenceType: "saleItem",
+        referenceId: saleItemId,
+        createdBy: userId,
+        notes: `${reason || "Serial selection cleared"} — serials returned to stock: ${units.map((u) => u.serialNumber).join(", ")}`,
+      },
+      { transaction: t }
+    );
+    return units.length;
+  });
+};
+
 // Same intent as releaseReservation, but for a reservation that turned out to be defective —
 // permanently removes the unit(s) from stock (write-off) instead of returning them to
 // available. NON_SERIAL: decrements on-hand quantity, not just reserved. SERIALIZED: marks
@@ -1966,6 +2009,7 @@ module.exports = {
   getUnassignedSerialLines,
   reserveStock,
   releaseReservation,
+  clearPickedSerials,
   writeOffReservation,
   fulfillStock,
   reassignSerials,

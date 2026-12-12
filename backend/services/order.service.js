@@ -1832,7 +1832,9 @@ const addOrderItem = async ({ saleId, productId, quantity, sellingPrice, notes, 
 // it can never drop below what's already been shipped (use the dedicated Return flow for that).
 const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, notes, userId }) => {
   const t = await sequelize.transaction();
+  let incomeEntryDate = null;
   try {
+    await Sale.findByPk(saleId, { transaction: t, lock: true });
     const item = await SaleItem.findOne({ where: { id: saleItemId, saleId }, transaction: t, lock: true });
     if (!item) {
       const err = new Error("Order item not found");
@@ -1857,6 +1859,7 @@ const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, not
       item.notes = notes ? String(notes).trim() : null;
     }
 
+    const oldValue = lineValue(item);
     let newlyAllocated = 0;
     let releasedStock = false;
     if (quantity !== undefined) {
@@ -1883,17 +1886,24 @@ const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, not
         newlyAllocated = reserveResult.allocated;
         // No serial is picked for the extra units — they're selected in the Courier picker.
       } else if (delta < 0) {
+        // Lower quantity before dispatch: drop backorder first, release the extra reservation, and
+        // un-pick ALL of the line's serials so the Courier Worker picks the right units again.
         let toRelease = -delta;
         const releaseFromBackorder = Math.min(toRelease, item.backorderedQuantity);
         item.backorderedQuantity -= releaseFromBackorder;
         toRelease -= releaseFromBackorder;
         if (toRelease > 0) {
           await inventoryService.releaseReservation(
-            { productId: item.productId, saleItemId: item.id, quantity: toRelease, userId, reason: "Order item quantity reduced" },
+            { productId: item.productId, saleItemId: item.id, quantity: toRelease, userId, reason: "Order item quantity reduced", clearSerials: true },
             { transaction: t }
           );
           item.allocatedQuantity -= toRelease;
           releasedStock = true;
+        } else {
+          await inventoryService.clearPickedSerials(
+            { saleItemId: item.id, userId, reason: "Order item quantity reduced" },
+            { transaction: t }
+          );
         }
       }
       item.quantity = newQuantity;
@@ -1901,6 +1911,7 @@ const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, not
 
     item.fulfillmentStatus = inventoryService.computeItemFulfillmentStatus(item);
     await item.save({ transaction: t });
+    await inventoryService.refreshSerialReview([item.id], { transaction: t });
 
     if (quantity !== undefined) {
       const courier = await Courier.findOne({ where: { saleItemId: item.id, status: { [Op.ne]: "CANCELLED" } }, transaction: t });
@@ -1927,8 +1938,13 @@ const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, not
 
     await inventoryService.recomputeSaleFulfillmentStatus(saleId, { transaction: t });
     await item.reload({ transaction: t });
+    // Price or quantity changed → the sale total, ledger debit and Income entry follow.
+    if (lineValue(item) !== oldValue) {
+      incomeEntryDate = await applySaleLineValueChange(saleId, lineValue(item) - oldValue, { userId, transaction: t });
+    }
 
     await t.commit();
+    if (incomeEntryDate) await recalculateDay(incomeEntryDate);
     if (releasedStock) await sweepBackordersAfterCommit([item.productId]);
     return item;
   } catch (err) {
