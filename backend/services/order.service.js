@@ -1710,6 +1710,7 @@ const quickAddProduct = async ({ name }) => {
 // Never assigns serial numbers — those are picked in the Courier module only.
 const addOrderItem = async ({ saleId, productId, quantity, sellingPrice, notes, userId }) => {
   const t = await sequelize.transaction();
+  let incomeEntryDate = null;
   try {
     const sale = await Sale.findByPk(saleId, { transaction: t, lock: true });
     if (!sale) {
@@ -1803,6 +1804,8 @@ const addOrderItem = async ({ saleId, productId, quantity, sellingPrice, notes, 
         },
         { transaction: t }
       );
+      // First courier row of the sale carries its courier charge.
+      if (!existingActiveCourier) await syncSaleCourierCharge(sale.id, { transaction: t });
       if (ready) {
         await inventoryService.tryFulfillReadyGroup(shipmentGroupId, { userId, transaction: t });
       }
@@ -1816,8 +1819,11 @@ const addOrderItem = async ({ saleId, productId, quantity, sellingPrice, notes, 
 
     await inventoryService.recomputeSaleFulfillmentStatus(sale.id, { transaction: t });
     await saleItem.reload({ transaction: t });
+    // The new line's value goes onto the sale total, ledger debit and Income entry.
+    incomeEntryDate = await applySaleLineValueChange(sale.id, lineValue(saleItem), { userId, transaction: t });
 
     await t.commit();
+    if (incomeEntryDate) await recalculateDay(incomeEntryDate);
     return { ...saleItem.toJSON(), productName: product.name, productType: product.productType, courierId: courier ? courier.id : null };
   } catch (err) {
     if (!t.finished) await t.rollback();
