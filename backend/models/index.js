@@ -5,6 +5,7 @@ const UserPermission = require("./userPermission.model");
 const Courier = require("./courier.model");
 const CourierCompany = require("./courierCompany.model");
 const CourierCharge = require("./courierCharge.model");
+const CourierAttempt = require("./courierAttempt.model");
 const Product = require("./product.model");
 const ProductImage = require("./productImage.model");
 const ProductMedia = require("./productMedia.model");
@@ -63,6 +64,9 @@ Courier.belongsTo(User, { foreignKey: "userId" });
 // Self-referencing link from an Incoming courier row to the Outgoing courier row auto-created
 // for it when marked Done (see courier.controller.js#completeIncomingCourier).
 Courier.belongsTo(Courier, { foreignKey: "linkedCourierId", as: "linkedCourier" });
+// Earlier, failed delivery attempts (charge / tracking kept per attempt).
+Courier.hasMany(CourierAttempt, { foreignKey: "courierId", as: "attempts", onDelete: "CASCADE" });
+CourierAttempt.belongsTo(Courier, { foreignKey: "courierId" });
 
 // Customer associations
 Customer.hasMany(Sale, { foreignKey: "customerId", as: "sales" });
@@ -331,6 +335,7 @@ module.exports = {
   UserPermission,
   Courier,
   CourierCompany,
+  CourierAttempt,
   CourierCharge,
   Customer,
   Product,

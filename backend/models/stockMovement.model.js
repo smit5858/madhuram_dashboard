@@ -31,7 +31,10 @@ const StockMovement = sequelize.define(
         // in the enum: existing rows use them, and leaving them out makes the startup
         // sync({alter:true}) fail with "Data truncated for column 'type'".
         "SALE_CANCEL_RESTOCK",
-        "SALE_CANCEL_WRITEOFF"
+        "SALE_CANCEL_WRITEOFF",
+        // Delivery failed: a dispatched line's stock comes back on hand and is reserved again for
+        // the same sale (see inventory.service.js#reverseDispatch). Appended last, same reason.
+        "DISPATCH_REVERSAL"
       ),
       allowNull: false,
     },

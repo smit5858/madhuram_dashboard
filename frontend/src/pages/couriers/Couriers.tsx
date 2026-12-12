@@ -857,6 +857,22 @@ const Couriers = () => {
         },
     });
 
+    // Delivery failed after Out for Delivery — acts on the whole shipment of the given row's sale.
+    const deliveryFailedMutation = useMutation({
+        mutationFn: ({ courierId, reason }: { courierId: number; reason: string }) =>
+            courierService.markDeliveryFailed(courierId, reason || undefined),
+        onSuccess: (res) => {
+            toast.success(res.data?.message || "Delivery marked as failed");
+            queryClient.invalidateQueries({ queryKey: ["couriers"] });
+            queryClient.invalidateQueries({ queryKey: ["products"] });
+            setStatusCourier(null);
+            setStatusGroup(null);
+        },
+        onError: (err: ApiErrorLike) => {
+            toast.error(err.response?.data?.message || err.message || "Failed to mark delivery as failed");
+        },
+    });
+
     const pendingList: CourierData[] = useMemo(() => flattenUniqueById(pendingQuery.data?.pages), [pendingQuery.data]);
     const completedList: CourierData[] = useMemo(() => flattenUniqueById(completedQuery.data?.pages), [completedQuery.data]);
     // Total is read from the newest batch so it reflects rows created/deleted mid-scroll.
@@ -1173,6 +1189,10 @@ const Couriers = () => {
                     onConfirm={(status, confirmNoStockRestore) =>
                         statusCourier.id && statusMutation.mutate({ id: statusCourier.id, status, confirmNoStockRestore })
                     }
+                    isDeliveryFailedSubmitting={deliveryFailedMutation.isPending}
+                    onDeliveryFailed={(reason) =>
+                        statusCourier.id && deliveryFailedMutation.mutate({ courierId: statusCourier.id, reason })
+                    }
                 />
             )}
 
@@ -1186,6 +1206,10 @@ const Couriers = () => {
                     onConfirm={(status, confirmNoStockRestore) =>
                         statusGroup.saleId &&
                         groupStatusMutation.mutate({ saleId: statusGroup.saleId, status, confirmNoStockRestore })
+                    }
+                    isDeliveryFailedSubmitting={deliveryFailedMutation.isPending}
+                    onDeliveryFailed={(reason) =>
+                        statusGroup.items[0]?.id && deliveryFailedMutation.mutate({ courierId: statusGroup.items[0].id, reason })
                     }
                 />
             )}

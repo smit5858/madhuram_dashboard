@@ -1,4 +1,4 @@
-const { Courier, User, Sale, SaleItem, Product, SerialUnit, AccountEntry } = require("../models");
+const { Courier, CourierAttempt, User, Sale, SaleItem, Product, SerialUnit, AccountEntry } = require("../models");
 const { Op } = require("sequelize");
 const dayjs = require("dayjs");
 const sequelize = require("../config/db");
@@ -27,6 +27,26 @@ const movesBackBeforeDispatch = (fromStatus, toStatus) =>
 // Delivery / Done — see inventoryService.dispatchCourierLines), so the entry can't be deleted while
 // the line still has stock reserved or awaited: the reservation would be stranded with nothing left
 // to dispatch or release it. Cancelling the sale or the item is the way to drop such a line.
+// A resend after "Delivery failed" is its own shipment: when it goes out again (Out for Delivery /
+// Done) its entry date moves to that day, so the resend's charge counts in the resend's month in the
+// Courier Charge total. Each failed attempt keeps its own month (courier_attempts.entryDate). Left
+// alone when there was no failed attempt, or when someone already set an entry date after the last
+// failure. Returns true if the date changed (the caller recalculates both months).
+const stampResendEntryDate = async (courier, { transaction }) => {
+  const last = await CourierAttempt.findOne({
+    where: { courierId: courier.id },
+    order: [["attemptNo", "DESC"]],
+    attributes: ["failedAt"],
+    transaction,
+  });
+  if (!last) return false;
+  const failedOn = dayjs(last.failedAt).format("YYYY-MM-DD");
+  if (courier.entryDate && String(courier.entryDate) > failedOn) return false;
+  courier.entryDate = dayjs().format("YYYY-MM-DD");
+  await courier.save({ transaction });
+  return true;
+};
+
 const UNDISPATCHED_DELETE_MESSAGE =
   "This courier entry still has stock waiting to go out. Cancel the sale (or the item) instead of deleting the courier entry.";
 const hasUndispatchedStock = async (saleItemIds, transaction) => {
@@ -830,6 +850,11 @@ exports.updateCourier = async (req, res) => {
     if (courier.saleItemId && courier.status !== previousStatus && STATUS_RANK[courier.status] >= STATUS_RANK.OUT_FOR_DELIVERY) {
       await inventoryService.dispatchCourierLines([courier.saleItemId], { userId: user.id, transaction: t });
     }
+    // A resend going out: its charge counts in today's month (the Courier Charge recalculation
+    // below covers both the original and the new entry date).
+    if (courier.status !== previousStatus && STATUS_RANK[courier.status] >= STATUS_RANK.OUT_FOR_DELIVERY) {
+      await stampResendEntryDate(courier, { transaction: t });
+    }
 
     // charge/freePickup/entryDate/direction/status(CANCELLED via order cancellation) can all
     // move this record in or out of the current Courier Charge sum — recalc both the old and
@@ -957,6 +982,10 @@ exports.updateCourierBySale = async (req, res) => {
         if (courier.saleItemId && STATUS_RANK[courier.status] >= STATUS_RANK.OUT_FOR_DELIVERY) {
           await inventoryService.dispatchCourierLines([courier.saleItemId], { userId: user.id, transaction: t });
         }
+        // Same resend entry date as updateCourier; the new date's month is recalculated too.
+        if (STATUS_RANK[courier.status] >= STATUS_RANK.OUT_FOR_DELIVERY && (await stampResendEntryDate(courier, { transaction: t }))) {
+          entryDates.push(courier.entryDate);
+        }
       }
     }
 
@@ -998,6 +1027,97 @@ exports.updateCourierBySale = async (req, res) => {
         : "Courier shipment updated successfully",
       skippedWaiting,
       data: updated,
+    });
+  } catch (err) {
+    if (!t.finished) await t.rollback();
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+};
+
+// POST /couriers/:id/delivery-failed — the courier came back undelivered after Out for Delivery.
+// Acts on the whole shipment: every Out for Delivery row of the same sale (just this row for a
+// manual entry). The stock comes back and is reserved again for the same sale and the same serials
+// (inventoryService.reverseDispatch), and the rows go back to Pending so they can be sent again.
+// This is the sanctioned way back from Out for Delivery — unlike moving the status back, it
+// restores stock. Admin and Courier roles only.
+const DELIVERY_FAILED_ROLES = ["Admin", "Courier"];
+exports.markDeliveryFailed = async (req, res) => {
+  const t = await sequelize.transaction();
+  try {
+    const user = req.user;
+    const reason = req.body && req.body.reason ? String(req.body.reason).trim().slice(0, 500) : "";
+
+    if (!DELIVERY_FAILED_ROLES.includes(user.roleName)) {
+      await t.rollback();
+      return res.status(403).json({ success: false, message: "Only Admin or Courier staff can mark a delivery as failed" });
+    }
+
+    const courier = await Courier.findByPk(req.params.id, { transaction: t, lock: true });
+    if (!courier) {
+      await t.rollback();
+      return res.status(404).json({ success: false, message: "Courier not found" });
+    }
+    if (!(await verifyScope(courier, user))) {
+      await t.rollback();
+      return res.status(403).json({ success: false, message: "Access denied: courier is outside your allowed scope" });
+    }
+    if (!(await hasDirectionPermission(user, courier.direction, "update"))) {
+      await t.rollback();
+      return res.status(403).json({ success: false, message: "Insufficient permissions" });
+    }
+
+    const rows = courier.saleId
+      ? await Courier.findAll({ where: { saleId: courier.saleId, status: "OUT_FOR_DELIVERY" }, order: [["id", "ASC"]], transaction: t, lock: true })
+      : courier.status === "OUT_FOR_DELIVERY"
+        ? [courier]
+        : [];
+    if (rows.length === 0) {
+      await t.rollback();
+      return res.status(400).json({ success: false, message: "Only a shipment that is Out for Delivery can be marked as delivery failed" });
+    }
+
+    const reversed = await inventoryService.reverseDispatch(
+      rows.map((r) => r.saleItemId).filter(Boolean),
+      { userId: user.id, reason, transaction: t }
+    );
+
+    // Keep this attempt's charge and tracking number (courierAttempt.model.js), then clear them on
+    // the row so the resend's own charge/tracking are entered fresh instead of overwriting these.
+    // The monthly Courier Charge total counts both (courierCharge.service.js).
+    const stamp = dayjs().format("DD/MM/YYYY");
+    for (const row of rows) {
+      const previousAttempts = await CourierAttempt.count({ where: { courierId: row.id }, transaction: t });
+      await CourierAttempt.create(
+        {
+          courierId: row.id,
+          attemptNo: previousAttempts + 1,
+          courierName: row.courierName,
+          trackId: row.trackId,
+          charge: row.charge,
+          freePickup: !!row.freePickup,
+          entryDate: row.entryDate,
+          reason: reason || null,
+          createdBy: user.id,
+        },
+        { transaction: t }
+      );
+      row.charge = null;
+      row.trackId = null;
+      row.status = "PENDING";
+      row.pending = true;
+      row.note = [row.note, `Delivery failed ${stamp}${reason ? `: ${reason}` : ""}`].filter(Boolean).join("\n");
+      await row.save({ transaction: t });
+    }
+    // Total is unchanged (the charge moved from the row to its attempt) — recalculated anyway so it
+    // can never drift.
+    await recalculateCourierChargeForDates(rows.map((r) => r.entryDate), { transaction: t });
+
+    await t.commit();
+
+    return res.status(200).json({
+      success: true,
+      message: "Delivery marked as failed — stock is back and reserved for this sale; the shipment is Pending again",
+      data: { courierIds: rows.map((r) => r.id), reversed },
     });
   } catch (err) {
     if (!t.finished) await t.rollback();

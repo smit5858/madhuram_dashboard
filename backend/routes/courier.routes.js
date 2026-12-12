@@ -34,6 +34,8 @@ router.put("/:id", authenticate, realtime("updated"), courierController.updateCo
 // action) — scoped to saleId (not shipmentGroupId) so a Ship Available Products split still lands
 // on one Courier entry. The two-segment path can't collide with "/:id" above regardless of route order.
 router.put("/sale/:saleId", authenticate, realtime("updated"), courierController.updateCourierBySale);
+// Courier came back undelivered after Out for Delivery — restores stock (Admin / Courier only).
+router.post("/:id/delivery-failed", authenticate, realtime("updated"), courierController.markDeliveryFailed);
 // Shipment-type splitting only ever applies to Outgoing shipment groups.
 router.put("/:id/shipment-type", authenticate, authorize("/couriers", "update"), realtime("shipment_type_changed"), courierController.updateShipmentType);
 router.put("/:id/done", authenticate, authorize("/couriers/incoming", "update"), realtime("completed"), courierController.completeIncomingCourier);

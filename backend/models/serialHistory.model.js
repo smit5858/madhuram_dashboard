@@ -10,6 +10,7 @@ const sequelize = require("../config/db");
 //   ASSIGN/RELEASE  serial picked / unpicked in the Courier picker before dispatch
 //   CANCEL_RESTOCK  sale cancelled, unit back to AVAILABLE
 //   CANCEL_WRITEOFF sale cancelled without restock, unit written off
+//   DELIVERY_FAILED courier came back undelivered after Out for Delivery, unit SOLD -> RESERVED
 const SERIAL_HISTORY_ACTIONS = [
   "AUTO_PICK",
   "CONFIRM",
@@ -19,6 +20,8 @@ const SERIAL_HISTORY_ACTIONS = [
   "RELEASE",
   "CANCEL_RESTOCK",
   "CANCEL_WRITEOFF",
+  // Appended last: existing rows keep their values through the startup sync({alter:true}).
+  "DELIVERY_FAILED",
 ];
 
 const SerialHistory = sequelize.define(

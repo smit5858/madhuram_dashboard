@@ -209,6 +209,11 @@ const updateCourier = (id: number, data: Partial<CourierData> & { serialNumbers?
 const updateCourierBySale = (saleId: number, data: { status: CourierData["status"]; confirmNoStockRestore?: boolean }) =>
     httpService.put<{ success: boolean; message: string; data: CourierData[]; skippedWaiting?: string[] }>(`/couriers/sale/${saleId}`, data);
 
+/** Delivery failed after Out for Delivery — stock comes back, reserved again for the same sale and
+ *  serials; every Out for Delivery row of the sale goes back to Pending. Admin / Courier only. */
+const markDeliveryFailed = (courierId: number, reason?: string) =>
+    httpService.post<{ success: boolean; message: string; data: { courierIds: number[] } }>(`/couriers/${courierId}/delivery-failed`, { reason });
+
 /** Ship Complete Order vs Ship Available Products — acts on the whole shipment group. */
 const updateShipmentType = (id: number, shipmentType: ShipmentType) =>
     httpService.put<{ success: boolean; message: string; data: CourierData[] }>(`/couriers/${id}/shipment-type`, { shipmentType });
@@ -254,6 +259,7 @@ export default {
     createCourier,
     updateCourier,
     updateCourierBySale,
+    markDeliveryFailed,
     updateShipmentType,
     deleteCourier,
     deleteCourierBySale,

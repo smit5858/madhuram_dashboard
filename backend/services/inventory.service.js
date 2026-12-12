@@ -1315,6 +1315,112 @@ const dispatchCourierLines = async (saleItemIds, { userId, transaction } = {}) =
   });
 };
 
+// "Delivery failed": the courier came back with the goods after Out for Delivery. Undoes
+// dispatchCourierLines for each line, keeping the same sale and the same serials:
+//  - stock-tracked: on-hand quantity goes back up and is reserved again (quantity += n, reserved += n);
+//  - SERIALIZED: the line's SOLD units go back to RESERVED (still picked for this sale);
+//  - the line moves n units from fulfilled back to allocated (n = fulfilled - returned).
+// Logged as DISPATCH_REVERSAL stock movements and DELIVERY_FAILED serial history rows. Lines with
+// nothing dispatched are skipped. The caller moves the courier back to Pending.
+const reverseDispatch = async (saleItemIds, { userId, reason, transaction } = {}) => {
+  const ids = [...new Set((saleItemIds || []).map(Number).filter(Boolean))];
+  if (ids.length === 0) return [];
+  return withTransaction(transaction, async (t) => {
+    const items = await SaleItem.findAll({
+      where: { id: ids, fulfillmentStatus: { [Op.ne]: "CANCELLED" } },
+      order: [["productId", "ASC"], ["id", "ASC"]],
+      transaction: t,
+      lock: true,
+    });
+    const note = (text) => (reason ? `${text} — ${reason}` : text);
+    const reversed = [];
+    for (const item of items) {
+      const n = (item.fulfilledQuantity || 0) - (item.returnedQuantity || 0);
+      if (n <= 0) continue;
+      const product = await Product.findByPk(item.productId, { transaction: t });
+      const physical = product && !isNonInventoryProduct(product) && product.productType !== "SOFTWARE";
+      let serialNumbers = [];
+
+      if (physical && STOCK_TRACKED_TYPES.includes(product.productType)) {
+        const stock = await getOrCreateStock(item.productId, { transaction: t });
+        await stock.increment({ quantity: n, reserved: n }, { transaction: t });
+        await StockMovement.create(
+          {
+            productId: item.productId,
+            type: "DISPATCH_REVERSAL",
+            quantity: n,
+            reservedDelta: n,
+            referenceType: "saleItem",
+            referenceId: item.id,
+            createdBy: userId || null,
+            notes: note(`Delivery failed: ${n} unit(s) back on hand, reserved again for sale item #${item.id}`),
+          },
+          { transaction: t }
+        );
+      } else if (physical && product.productType === "SERIALIZED") {
+        const units = await SerialUnit.findAll({
+          where: { saleItemId: item.id, status: "SOLD" },
+          order: [["id", "ASC"]],
+          limit: n,
+          transaction: t,
+          lock: true,
+        });
+        // Every dispatched unit must have its serial on record, or the line's counts and its
+        // serials would no longer match after the reversal. Refuse (the whole call rolls back).
+        if (units.length < n) {
+          throw httpError(
+            `${product.name}: ${n - units.length} dispatched unit(s) have no serial on record. ` +
+              `Fill the missing serial in the sale's serials first, then mark the delivery as failed.`,
+            400
+          );
+        }
+        for (const unit of units) {
+          unit.status = "RESERVED";
+          unit.soldAt = null;
+          await unit.save({ transaction: t });
+        }
+        serialNumbers = units.map((u) => u.serialNumber);
+        await logSerialHistory(
+          units.map((u) => ({
+            serialId: u.id,
+            productId: item.productId,
+            saleId: item.saleId,
+            saleItemId: item.id,
+            action: "DELIVERY_FAILED",
+            fromSerial: u.serialNumber,
+            userId: userId || null,
+          })),
+          { transaction: t }
+        );
+        await StockMovement.create(
+          {
+            productId: item.productId,
+            type: "DISPATCH_REVERSAL",
+            quantity: 0,
+            reservedDelta: units.length,
+            referenceType: "saleItem",
+            referenceId: item.id,
+            createdBy: userId || null,
+            notes: note(
+              `Delivery failed: ${units.length} serial unit(s) back in the office, reserved again for sale item #${item.id}` +
+                (units.length ? `: ${serialNumbers.join(", ")}` : "")
+            ),
+          },
+          { transaction: t }
+        );
+      }
+
+      item.fulfilledQuantity -= n;
+      item.allocatedQuantity += n;
+      await item.save({ transaction: t });
+      await recomputeItemAndSaleStatus(item, { transaction: t });
+      if (product && product.productType === "SERIALIZED") await refreshSerialReview([item.id], { transaction: t });
+      reversed.push({ saleItemId: item.id, productName: product ? product.name : null, quantity: n, serialNumbers });
+    }
+    return reversed;
+  });
+};
+
 // FIFO sweep: allocates currently-available stock to the oldest pending backordered
 // SaleItems for this product. Locks all eligible items in one ordered query rather than
 // per-row, both for deadlock-safety and to guarantee FIFO fairness.
@@ -1849,6 +1955,7 @@ module.exports = {
   receiveStock,
   allocateBackorders,
   dispatchCourierLines,
+  reverseDispatch,
   shipsViaCourier,
   adjustStock,
   updateSerialStatus,
