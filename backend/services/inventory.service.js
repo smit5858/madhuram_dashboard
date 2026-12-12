@@ -1357,7 +1357,10 @@ const dispatchCourierLines = async (saleItemIds, { userId, transaction } = {}) =
     });
     for (const item of items) {
       const product = await Product.findByPk(item.productId, { transaction: t });
-      if (product && product.productType === "SERIALIZED" && !isNonInventoryProduct(product)) {
+      // Quick Add / Other lines aren't inventory (bought from the supplier after the sale and sent
+      // on): no stock check, no serials — fulfillStock only does the line's bookkeeping for them.
+      const inventoried = !!product && !isNonInventoryProduct(product);
+      if (inventoried && product.productType === "SERIALIZED") {
         const picked = await SerialUnit.count({ where: { saleItemId: item.id, status: "RESERVED" }, transaction: t });
         if (picked < item.allocatedQuantity) {
           throw httpError(
@@ -1365,7 +1368,7 @@ const dispatchCourierLines = async (saleItemIds, { userId, transaction } = {}) =
             400
           );
         }
-      } else if (product && STOCK_TRACKED_TYPES.includes(product.productType)) {
+      } else if (inventoried && STOCK_TRACKED_TYPES.includes(product.productType)) {
         // Row-locked here (fulfillStock re-locks the same row in this transaction), so a concurrent
         // dispatch of the same product waits and then sees the lower quantity.
         const stock = await Stock.findOne({ where: { productId: item.productId }, transaction: t, lock: true });

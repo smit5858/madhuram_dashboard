@@ -552,7 +552,7 @@ exports.getCourierSerials = async (req, res) => {
       : [];
 
     const serializedProductIds = [
-      ...new Set(items.filter((i) => i.Product?.productType === "SERIALIZED").map((i) => i.productId)),
+      ...new Set(items.filter((i) => i.Product?.productType === "SERIALIZED" && i.Product?.isMasterProduct !== false).map((i) => i.productId)),
     ];
     const availableUnits = serializedProductIds.length
       ? await SerialUnit.findAll({
@@ -566,7 +566,8 @@ exports.getCourierSerials = async (req, res) => {
       .map((c) => {
         const item = itemsById.get(c.saleItemId);
         if (!item) return null;
-        const isSerialized = item.Product?.productType === "SERIALIZED";
+        // Quick Add / Other products are never serial-tracked.
+        const isSerialized = item.Product?.productType === "SERIALIZED" && item.Product?.isMasterProduct !== false;
         const heldForItem = held.filter((u) => u.saleItemId === item.id && u.productId === item.productId);
         const reserved = heldForItem.filter((u) => u.status === "RESERVED");
         const heldUnits = reserved.length > 0 ? reserved : heldForItem.filter((u) => u.status === "SOLD");

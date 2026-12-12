@@ -6,7 +6,8 @@
 // hardware-typed rows) could be saved as BACKORDERED with a WAITING_FOR_STOCK courier that nothing
 // would ever unblock, because these products are never stocked. This finds those still-open lines
 // and moves them onto the normal flow: nothing backordered, allocated in full, courier PENDING /
-// IN_STOCK, and (once the whole shipment group is ready) fulfilled — same as a fresh sale would be.
+// IN_STOCK (WAITING_FOR_STOCK -> PENDING once the whole shipment group is ready) — same as a fresh
+// sale would be. Nothing is deducted here: the line is fulfilled when its courier goes Out for Delivery.
 //
 // Usage:
 //   node backend/scripts/fixNonInventoryBackorders.js            (dry run — prints what would change)
@@ -62,8 +63,7 @@ const run = async () => {
       }
     }
 
-    // Fulfills each affected shipment group if it's now fully allocated (and un-waits its
-    // couriers) — a group still holding a genuinely out-of-stock normal product stays waiting.
+    // Un-waits each affected shipment group's couriers once it's fully allocated — a group still holding a genuinely out-of-stock normal product stays waiting.
     for (const groupId of groups) {
       await inventoryService.tryFulfillReadyGroup(groupId, { userId: null, transaction: t });
     }
