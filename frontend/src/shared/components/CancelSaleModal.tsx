@@ -163,7 +163,8 @@ const CancelSaleModal = ({ sale, onClose }: CancelSaleModalProps) => {
                   <span className="font-semibold">Cancel &amp; Restock:</span> put {preview.restockUnits} unit(s) back in stock
                 </li>
                 <li>
-                  <span className="font-semibold">Cancel without Restock:</span> write off {preview.writeOffUnits} unshipped unit(s)
+                  <span className="font-semibold">Cancel without Restock:</span> release {preview.releaseUnits} undispatched
+                  unit(s) back to stock; {preview.writeOffUnits} dispatched unit(s) are not returned
                 </li>
                 {preview.paidAmount > 0 && (
                   <li>

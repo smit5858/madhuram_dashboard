@@ -51,6 +51,29 @@ const VALID_PAYMENT_METHODS = ["Cash", "UPI", "Card", "BankTransfer", "Other"];
 // and get a normal Courier record like any in-stock product.
 const shipsViaCourier = (product) => product.productType !== "SOFTWARE" || inventoryService.isNonInventoryProduct(product);
 
+// A line is dispatched once its courier went Out for Delivery / Done (stock deducted — see
+// inventoryService.dispatchCourierLines). A physical line with no courier at all but units already
+// out is dispatched too (a sale fulfilled before couriers handled dispatch). From then on its
+// quantity can't change and it can't be cancelled — only Return / Exchange.
+const DISPATCHED_COURIER_STATUSES = ["OUT_FOR_DELIVERY", "DONE"];
+const DISPATCHED_ITEM_MESSAGE = "This item has already been dispatched. Use Return or Exchange.";
+// Pure check over already-loaded rows; `couriers` are the line's Courier rows (any status).
+const isLineDispatched = (item, product, couriers) => {
+  if (!product || !shipsViaCourier(product)) return false;
+  const active = (couriers || []).filter((c) => c.status !== "CANCELLED");
+  if (active.some((c) => DISPATCHED_COURIER_STATUSES.includes(c.status))) return true;
+  return active.length === 0 && (item.fulfilledQuantity || 0) - (item.returnedQuantity || 0) > 0;
+};
+const assertLineNotDispatched = async (item, { transaction }) => {
+  const product = await Product.findByPk(item.productId, { transaction });
+  const couriers = await Courier.findAll({ where: { saleItemId: item.id }, attributes: ["status"], transaction });
+  if (isLineDispatched(item, product, couriers)) {
+    const err = new Error(DISPATCHED_ITEM_MESSAGE);
+    err.statusCode = 409;
+    throw err;
+  }
+};
+
 // Total amount actually owed on a sale — selling amount plus courier/shipping charge. This is
 // the figure payments are measured against everywhere (pendingAmount, paymentStatus, "how much
 // is left to collect"), not sellingAmount alone.
@@ -649,10 +672,9 @@ const createOrder = async ({
       // step. Fully-allocated lines start Pending; anything still backordered starts Waiting for
       // Stock. All lines from this sale share one shipment group (defaulting to "wait for the
       // complete order") until the Courier Employee splits it via updateShipmentType.
-      // Skipped when the caller opted out via createCourierEntry (e.g. a walk-in sale that
-      // doesn't need shipping), or unconditionally for SOFTWARE lines — software is fulfilled via
-      // installation/service, never shipped, so it must never produce a Courier. Either way the
-      // line is fulfilled directly below instead of waiting on shipment-group readiness.
+      // Never for SOFTWARE lines — software is fulfilled via installation/service, never shipped.
+      // createCourierEntry is false only for the placeholder sale a Lead auto-creates; every sale
+      // from the Sells form gets its courier entries (sells.controller.js forces it on).
       const courier = createCourierEntry && shipsViaCourier(product)
         ? await Courier.create(
             {
@@ -689,21 +711,18 @@ const createOrder = async ({
       createdLines.push({ saleItem, product, courier });
     }
 
-    // Fulfills the shipment group immediately if every courier-bearing line was fully allocated
-    // (the common single/all-in-stock case) — a no-op if anything above came back backordered,
-    // and a no-op with an empty group if createCourierEntry was off or every line was SOFTWARE.
+    // Marks the shipment group ready for the Courier Worker if every line was fully allocated.
+    // Stock is only reserved here — it's deducted when the courier goes Out for Delivery / Done.
     await inventoryService.tryFulfillReadyGroup(shipmentGroupId, { userId, transaction: t });
 
     // Carry the sale's courier charge onto its Outgoing Courier record (one row only).
     await syncSaleCourierCharge(sale.id, { transaction: t });
 
-    // Any line that didn't get a Courier (createCourierEntry off, or a SOFTWARE line even in an
-    // otherwise courier-bearing mixed sale) has no shipment to coordinate around — fulfill its
-    // allocated quantity directly instead of waiting on group readiness. Anything still
-    // backordered stays that way and gets picked up by the normal backorder sweep when stock
-    // arrives (SOFTWARE and non-inventory Other/Quick Add lines are never backordered).
-    for (const { saleItem, courier } of createdLines) {
-      if (!courier && saleItem.allocatedQuantity > 0) {
+    // SOFTWARE lines never ship, so they're fulfilled directly. A physical line without a courier
+    // (only a sale auto-created from a Lead — createCourierEntry false) keeps its reservation; its
+    // courier entry is created on the sale's first save in Sells (see ensureCourierEntriesForSale).
+    for (const { saleItem, product, courier } of createdLines) {
+      if (!courier && !shipsViaCourier(product) && saleItem.allocatedQuantity > 0) {
         await inventoryService.fulfillStock(
           { productId: saleItem.productId, saleItemId: saleItem.id, quantity: saleItem.allocatedQuantity, userId },
           { transaction: t }
@@ -791,7 +810,7 @@ const createOrder = async ({
         payload: { sale: { id: sale.id, invoiceNumber, customerName, sellingAmount: selling, collectedAmount: collected, pendingAmount: pending } },
       },
       // Nothing for the couriers module to act on when no Courier record was created for this sale
-      // (createCourierEntry off, or every line was SOFTWARE).
+      // (a Lead's placeholder sale, or every line was SOFTWARE).
       ...(createdLines.some((l) => l.courier)
         ? [
             {
@@ -1057,6 +1076,7 @@ const getCancelPreview = async ({ saleId }) => {
   const productById = new Map(products.map((p) => [p.id, p]));
 
   let restockUnits = 0;
+  let releaseUnits = 0;
   let writeOffUnits = 0;
   let skippedProducts = 0;
   for (const [productId, lines] of groups) {
@@ -1067,10 +1087,12 @@ const getCancelPreview = async ({ saleId }) => {
     }
     if (!isPhysicalProduct(product)) continue;
     const { allocated, netFulfilled } = sumLines(lines);
-    // Restock: reserved units are released and shipped units come back — every unit is available again.
+    // Undispatched (reserved) units are released by either option — they never left the office.
+    releaseUnits += allocated;
+    // Restock: dispatched units come back too — every unit is available again.
     restockUnits += allocated + netFulfilled;
-    // Write-off: only the still-reserved (unshipped) units leave stock; shipped ones are already gone.
-    writeOffUnits += allocated;
+    // Without restock: dispatched units are not returned to stock.
+    writeOffUnits += netFulfilled;
   }
 
   const courierCount = await Courier.count({ where: { saleId: sale.id } });
@@ -1087,14 +1109,16 @@ const getCancelPreview = async ({ saleId }) => {
     paidAmount,
     hasCustomer: !!sale.customerId,
     restockUnits,
+    releaseUnits,
     writeOffUnits,
     skippedProducts,
   };
 };
 
 // Stock side of a cancel for one stock-tracked (NON_SERIAL / HARDWARE_ORDER_BASED) product.
-// Restock: release the reservation and put shipped units back on hand. Write-off: release the
-// reservation AND remove those unshipped units from on-hand stock; shipped units already left.
+// Undispatched units are still in the office (stock is only deducted at Out for Delivery / Done),
+// so their reservation is always released, whichever option was chosen. Restock additionally puts
+// dispatched units back on hand; without restock they stay gone.
 // Uses increment (an atomic UPDATE ... SET quantity = quantity + n) on the row-locked Stock row.
 const cancelStockTrackedProduct = async ({ product, lines, restock, sale, userId, note }, { transaction: t }) => {
   const { allocated, netFulfilled } = sumLines(lines);
@@ -1106,7 +1130,7 @@ const cancelStockTrackedProduct = async ({ product, lines, restock, sale, userId
   });
 
   const reservedDelta = -Math.min(allocated, stock.reserved);
-  const quantityDelta = restock ? netFulfilled : -Math.min(allocated, stock.quantity);
+  const quantityDelta = restock ? netFulfilled : 0;
   const before = { quantity: stock.quantity, reserved: stock.reserved };
   const after = { quantity: before.quantity + quantityDelta, reserved: before.reserved + reservedDelta };
   const type = restock ? "SALE_CANCEL_RESTOCK" : "SALE_CANCEL_WRITEOFF";
@@ -1141,22 +1165,23 @@ const cancelStockTrackedProduct = async ({ product, lines, restock, sale, userId
     reservedAfter: after.reserved,
     restockedQty: restock ? netFulfilled : 0,
     releasedQty: -reservedDelta,
-    writtenOffQty: restock ? 0 : -quantityDelta,
+    // Dispatched units not coming back (no restock) — they already left on-hand stock at dispatch.
+    writtenOffQty: restock ? 0 : netFulfilled,
   };
 };
 
-// Stock side of a cancel for one SERIALIZED product. Restock: every unit held by the sale's lines
-// (RESERVED or SOLD) goes straight back to AVAILABLE and loses its sale link. Write-off: the
-// still-reserved (unshipped) units become DAMAGED (keeping saleItemId for lineage); units already
-// shipped stay SOLD. A line's count-only claim with no serial picked yet simply lapses once the
+// Stock side of a cancel for one SERIALIZED product. Units the Courier Worker picked but that
+// were never dispatched (RESERVED) are still in the office, so they always go back to AVAILABLE
+// and lose their sale link, whichever option was chosen. Dispatched units (SOLD): restock puts them
+// back to AVAILABLE, no-restock writes them off as DAMAGED (keeping saleItemId for lineage).
+// A line's count-only claim with no serial picked yet simply lapses once the
 // line is CANCELLED (see inventory.service.js#getUnassignedSerialLines).
 const cancelSerializedProduct = async ({ product, lines, restock, sale, userId, note }, { transaction: t }) => {
   const { allocated, netFulfilled } = sumLines(lines);
   const saleItemIds = lines.map((l) => l.id);
   const availableBefore = await SerialUnit.count({ where: { productId: product.id, status: "AVAILABLE" }, transaction: t });
 
-  // Every unit on the sale, auto-picked or confirmed, reserved or sold: restock puts them back on
-  // the shelf, no-restock writes them off (DAMAGED is the written-off status).
+  // Every unit on the sale, reserved (picked, not dispatched) or sold (dispatched).
   const units = await SerialUnit.findAll({
     where: { saleItemId: { [Op.in]: saleItemIds }, status: { [Op.in]: ["RESERVED", "SOLD"] } },
     order: [["id", "ASC"]],
@@ -1178,17 +1203,22 @@ const cancelSerializedProduct = async ({ product, lines, restock, sale, userId, 
     confirmedAt: u.confirmedAt,
   }));
 
+  // Back on the shelf: every undispatched unit, plus dispatched ones when restocking.
+  const backToStock = units.filter((u) => restock || u.status === "RESERVED");
+  const writtenOff = units.filter((u) => !restock && u.status === "SOLD");
+
   if (unitIds.length) {
-    if (restock) {
+    if (backToStock.length) {
       await SerialUnit.update(
         { status: "AVAILABLE", saleItemId: null, soldAt: null, returnedAt: null, ...inventoryService.CLEAR_PICK_FIELDS },
-        { where: { id: { [Op.in]: unitIds } }, transaction: t }
+        { where: { id: { [Op.in]: backToStock.map((u) => u.id) } }, transaction: t }
       );
-    } else {
+    }
+    if (writtenOff.length) {
       // Keeps saleItemId for lineage, like every other write-off.
       await SerialUnit.update(
         { status: "DAMAGED", notes: note, autoPicked: false },
-        { where: { id: { [Op.in]: unitIds } }, transaction: t }
+        { where: { id: { [Op.in]: writtenOff.map((u) => u.id) } }, transaction: t }
       );
     }
     await inventoryService.logSerialHistory(
@@ -1197,7 +1227,7 @@ const cancelSerializedProduct = async ({ product, lines, restock, sale, userId, 
         productId: product.id,
         saleId: sale.id,
         saleItemId: u.saleItemId,
-        action: restock ? "CANCEL_RESTOCK" : "CANCEL_WRITEOFF",
+        action: restock ? "CANCEL_RESTOCK" : u.status === "RESERVED" ? "RELEASE" : "CANCEL_WRITEOFF",
         fromSerial: u.serialNumber,
         userId: userId || null,
       })),
@@ -1205,7 +1235,7 @@ const cancelSerializedProduct = async ({ product, lines, restock, sale, userId, 
     );
   }
 
-  const availableAfter = availableBefore + (restock ? unitIds.length : 0);
+  const availableAfter = availableBefore + backToStock.length;
   if (unitIds.length || allocated > 0) {
     await StockMovement.create(
       {
@@ -1233,8 +1263,8 @@ const cancelSerializedProduct = async ({ product, lines, restock, sale, userId, 
     after: availableAfter,
     serialNumbers: units.map((u) => u.serialNumber),
     units: unitSnapshot,
-    restockedQty: restock ? unitIds.length : 0,
-    writtenOffQty: restock ? 0 : unitIds.length,
+    restockedQty: backToStock.length,
+    writtenOffQty: writtenOff.length,
     // Units the line claimed by count only (no serial on record) — nothing to move, the claim lapses.
     unassignedClaimReleased: Math.max(0, allocated + netFulfilled - unitIds.length),
   };
@@ -1467,6 +1497,8 @@ const cancelOrderItem = async ({ saleId, saleItemId, userId, reason, defective }
       throw err;
     }
     if (item.fulfillmentStatus === "CANCELLED") return item;
+    // A dispatched line is never cancelled here (that used to run a silent return).
+    await assertLineNotDispatched(item, { transaction: t });
 
     const toRelease = item.allocatedQuantity;
     if (toRelease > 0) {
@@ -1612,10 +1644,9 @@ const quickAddProduct = async ({ name }) => {
 // Adds a new product line to an existing, non-cancelled Sale — lets a Sales member finish
 // filling in a Sale after the fact (e.g. a Lead-originated Sale that started with just one
 // placeholder line — see lead.controller.js#ensureSaleForLead). Mirrors the per-item logic in
-// createOrder: reserves stock and, only if the sale already has active Courier tracking for its
-// other lines (mirroring whatever "Create Courier Entry" currently resolves to for this sale —
-// see setCourierEntryForSale), adds this line to the same shipment group; otherwise fulfills
-// whatever was allocated directly, same as a courier-less sale.
+// createOrder: reserves stock and adds a courier entry for a physical line, in the sale's
+// shipment group (except on a Lead's placeholder sale before its first save — see
+// ensureCourierEntriesForSale). SOFTWARE lines are fulfilled directly.
 // Never assigns serial numbers — those are picked in the Courier module only.
 const addOrderItem = async ({ saleId, productId, quantity, sellingPrice, notes, userId }) => {
   const t = await sequelize.transaction();
@@ -1677,9 +1708,13 @@ const addOrderItem = async ({ saleId, productId, quantity, sellingPrice, notes, 
       transaction: t,
     });
 
+    // Every physical line gets a courier entry — the only way its stock leaves. The one exception is
+    // a Lead's placeholder sale before its first save in Sells (no courier entries yet): that save
+    // creates them all (see ensureCourierEntriesForSale), so the line just stays reserved here.
+    const isUnsavedLeadSale = !existingActiveCourier && !!sale.leadId;
     let courier = null;
-    if (existingActiveCourier && shipsViaCourier(product)) {
-      const shipmentGroupId = existingActiveCourier.shipmentGroupId || `SALE-${sale.id}`;
+    if (shipsViaCourier(product) && !isUnsavedLeadSale) {
+      const shipmentGroupId = (existingActiveCourier && existingActiveCourier.shipmentGroupId) || `SALE-${sale.id}`;
       const ready = saleItem.backorderedQuantity === 0;
       courier = await Courier.create(
         {
@@ -1711,7 +1746,8 @@ const addOrderItem = async ({ saleId, productId, quantity, sellingPrice, notes, 
       if (ready) {
         await inventoryService.tryFulfillReadyGroup(shipmentGroupId, { userId, transaction: t });
       }
-    } else if (saleItem.allocatedQuantity > 0) {
+    } else if (!shipsViaCourier(product) && saleItem.allocatedQuantity > 0) {
+      // SOFTWARE never ships — fulfilled directly.
       await inventoryService.fulfillStock(
         { productId, saleItemId: saleItem.id, quantity: saleItem.allocatedQuantity, userId },
         { transaction: t }
@@ -1747,6 +1783,11 @@ const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, not
       const err = new Error("Cannot edit a cancelled order item");
       err.statusCode = 400;
       throw err;
+    }
+    // Price/notes stay editable; the quantity of a dispatched line is fixed (the product of an
+    // existing line can't change at all — this endpoint takes no productId).
+    if (quantity !== undefined && parseInt(quantity) !== item.quantity) {
+      await assertLineNotDispatched(item, { transaction: t });
     }
 
     if (sellingPrice !== undefined) {
@@ -1814,9 +1855,9 @@ const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, not
         if (ready && courier.shipmentGroupId) {
           await inventoryService.tryFulfillReadyGroup(courier.shipmentGroupId, { userId, transaction: t });
         }
-      } else if (newlyAllocated > 0) {
-        // No courier tracking this line — fulfill the newly-reserved units directly, same as
-        // createOrder's courier-less path.
+      } else if (newlyAllocated > 0 && !shipsViaCourier(await Product.findByPk(item.productId, { transaction: t }))) {
+        // SOFTWARE never ships — fulfill the extra units directly. A physical line with no courier
+        // (an unsaved Lead sale) keeps the reservation until its courier entry exists.
         await inventoryService.fulfillStock(
           { productId: item.productId, saleItemId: item.id, quantity: newlyAllocated, userId },
           { transaction: t }
@@ -1868,13 +1909,13 @@ const syncSaleCourierCharge = async (saleId, { transaction: t }) => {
   if (changedDates.length > 0) await recalculateCourierChargeForDates(changedDates, { transaction: t });
 };
 
-// Toggles whether a Sale has Courier (shipment-tracking) record(s) for its items — lets the
-// "Create Courier Entry" checkbox be flipped after the sale already exists (see
-// sells.controller.js#updateSale). Never touches stock/fulfillment (that's already resolved at
-// creation time — see createOrder above), and is idempotent in both directions: turning on only
-// creates a row for an item that doesn't already have an active one (no duplicates), and turning
-// off only cancels currently-active (non-DONE) rows, leaving already-shipped ones as history.
-const setCourierEntryForSale = async ({ saleId, createCourierEntry, userId }, { transaction: t }) => {
+// Makes sure every physical line that still has stock to go out has an active Courier entry —
+// the only way its reserved stock is ever deducted (at Out for Delivery / Done). Called on every
+// sale save (sells.controller.js#updateSale); mainly creates the entries for a Lead's placeholder
+// sale on its first save. Idempotent: an item with an active row is skipped (no duplicates), and an
+// item with nothing left to dispatch (e.g. an old sale already fulfilled) never gets a new one.
+// Never touches stock.
+const ensureCourierEntriesForSale = async ({ saleId, userId }, { transaction: t }) => {
   const sale = await Sale.findByPk(saleId, { transaction: t, lock: true });
   if (!sale) {
     const err = new Error("Sale not found");
@@ -1891,74 +1932,52 @@ const setCourierEntryForSale = async ({ saleId, createCourierEntry, userId }, { 
     transaction: t,
   });
 
-  if (createCourierEntry) {
-    const itemsWithCourier = new Set(existingActiveCouriers.map((c) => c.saleItemId));
-    const shipmentGroupId = `SALE-${sale.id}`;
-    let createdAny = false;
+  const itemsWithCourier = new Set(existingActiveCouriers.map((c) => c.saleItemId));
+  const shipmentGroupId = `SALE-${sale.id}`;
+  let createdAny = false;
 
-    for (const item of items) {
-      if (itemsWithCourier.has(item.id)) continue;
+  for (const item of items) {
+    if (itemsWithCourier.has(item.id)) continue;
+    // Nothing reserved or awaited — already dispatched/fulfilled, no shipment to track.
+    if ((item.allocatedQuantity || 0) === 0 && (item.backorderedQuantity || 0) === 0) continue;
 
-      const product = await Product.findByPk(item.productId, { transaction: t });
-      // SOFTWARE lines are fulfilled directly at creation/add time (see createOrder/addOrderItem)
-      // and must never get a Courier, even retroactively when this flag is toggled back on.
-      if (product && !shipsViaCourier(product)) continue;
-      // No outstanding backorder means this line's stock need was already fully resolved at
-      // creation (either reserved-and-waiting or already fulfilled directly, since no courier
-      // existed to defer fulfillment) — either way there's nothing left to wait on here.
-      const ready = item.backorderedQuantity === 0;
+    const product = await Product.findByPk(item.productId, { transaction: t });
+    // SOFTWARE lines are fulfilled directly at creation/add time (see createOrder/addOrderItem)
+    // and never get a Courier.
+    if (product && !shipsViaCourier(product)) continue;
+    const ready = item.backorderedQuantity === 0;
 
-      await Courier.create(
-        {
-          customerName: sale.customerName,
-          name: sale.customerName,
-          address: sale.fromAddress || null,
-          pincode: sale.pincode || null,
-          city: sale.city || null,
-          mobileNo: sale.customerNumber,
-          phone: sale.customerNumber,
-          productName: product ? product.name : null,
-          quantity: item.quantity,
-          pending: true,
-          status: ready ? "PENDING" : "WAITING_FOR_STOCK",
-          productStockStatus: ready ? "IN_STOCK" : "OUT_OF_STOCK",
-          courierName: sale.courierName || null,
-          trackId: null,
-          entryDate: dayjs().format("YYYY-MM-DD"),
-          direction: "OUT",
-          userId,
-          saleId: sale.id,
-          saleItemId: item.id,
-          shipmentGroupId,
-          shipmentType: "SHIP_COMPLETE",
-        },
-        { transaction: t }
-      );
-      createdAny = true;
-    }
-
-    // Newly-created rows (e.g. the toggle turned back on after every earlier row was cancelled)
-    // start without a charge — give the sale's courier charge a carrier row again.
-    if (createdAny) await syncSaleCourierCharge(sale.id, { transaction: t });
-  } else if (existingActiveCouriers.length > 0) {
-    // A courier that already reached DONE (already shipped/delivered) is left alone — same rule
-    // as cancelOrder's courier handling.
-    const cancellable = existingActiveCouriers.filter((c) => c.status !== "DONE");
-    if (cancellable.length > 0) {
-      const entryDates = cancellable.map((c) => c.entryDate);
-      await Courier.update(
-        { status: "CANCELLED", pending: false },
-        { where: { id: { [Op.in]: cancellable.map((c) => c.id) } }, transaction: t }
-      );
-      await recalculateCourierChargeForDates(entryDates, { transaction: t });
-      // Lines that were waiting on the shipment group now have no courier — fulfill what they
-      // already reserved instead of leaving it locked forever.
-      await inventoryService.fulfillCourierlessAllocations(
-        cancellable.map((c) => c.saleItemId),
-        { userId, transaction: t }
-      );
-    }
+    await Courier.create(
+      {
+        customerName: sale.customerName,
+        name: sale.customerName,
+        address: sale.fromAddress || null,
+        pincode: sale.pincode || null,
+        city: sale.city || null,
+        mobileNo: sale.customerNumber,
+        phone: sale.customerNumber,
+        productName: product ? product.name : null,
+        quantity: item.quantity,
+        pending: true,
+        status: ready ? "PENDING" : "WAITING_FOR_STOCK",
+        productStockStatus: ready ? "IN_STOCK" : "OUT_OF_STOCK",
+        courierName: sale.courierName || null,
+        trackId: null,
+        entryDate: dayjs().format("YYYY-MM-DD"),
+        direction: "OUT",
+        userId,
+        saleId: sale.id,
+        saleItemId: item.id,
+        shipmentGroupId,
+        shipmentType: "SHIP_COMPLETE",
+      },
+      { transaction: t }
+    );
+    createdAny = true;
   }
+
+  // Newly-created rows start without a charge — give the sale's courier charge a carrier row.
+  if (createdAny) await syncSaleCourierCharge(sale.id, { transaction: t });
 };
 
 module.exports = {
@@ -1979,6 +1998,7 @@ module.exports = {
   quickAddProduct,
   addOrderItem,
   updateOrderItem,
-  setCourierEntryForSale,
+  ensureCourierEntriesForSale,
+  isLineDispatched,
   syncSaleCourierCharge,
 };

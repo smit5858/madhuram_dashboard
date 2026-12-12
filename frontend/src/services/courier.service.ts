@@ -198,14 +198,16 @@ const getCourierSerials = (id: number) =>
 const createCourier = (data: Partial<CourierData>) =>
     httpService.post<{ success: boolean; message: string; data: CourierData }>("/couriers", data);
 
-const updateCourier = (id: number, data: Partial<CourierData> & { serialNumbers?: string[] }) =>
+/** confirmNoStockRestore: required (true) when an Admin moves a status from Out for Delivery / Done
+ *  back to an earlier one — stock deducted at dispatch is not put back. */
+const updateCourier = (id: number, data: Partial<CourierData> & { serialNumbers?: string[]; confirmNoStockRestore?: boolean }) =>
     httpService.put<{ success: boolean; message: string; data: CourierData }>(`/couriers/${id}`, data);
 
 /** Sale-wide status update for a multi-product shipment — applies to every Courier row created
  *  for this sale at once (regardless of any Ship Available Products split into separate shipment
  *  groups), avoiding the per-row "Mixed" status drift a single updateCourier call would cause. */
-const updateCourierBySale = (saleId: number, data: { status: CourierData["status"] }) =>
-    httpService.put<{ success: boolean; message: string; data: CourierData[] }>(`/couriers/sale/${saleId}`, data);
+const updateCourierBySale = (saleId: number, data: { status: CourierData["status"]; confirmNoStockRestore?: boolean }) =>
+    httpService.put<{ success: boolean; message: string; data: CourierData[]; skippedWaiting?: string[] }>(`/couriers/sale/${saleId}`, data);
 
 /** Ship Complete Order vs Ship Available Products — acts on the whole shipment group. */
 const updateShipmentType = (id: number, shipmentType: ShipmentType) =>

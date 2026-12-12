@@ -821,8 +821,8 @@ const Couriers = () => {
 
     // Mutation: Status change
     const statusMutation = useMutation({
-        mutationFn: ({ id, status }: { id: number; status: string }) =>
-            courierService.updateCourier(id, { status: status as CourierData["status"] }),
+        mutationFn: ({ id, status, confirmNoStockRestore }: { id: number; status: string; confirmNoStockRestore?: boolean }) =>
+            courierService.updateCourier(id, { status: status as CourierData["status"], confirmNoStockRestore }),
         onSuccess: (res) => {
             toast.success(res.data?.message || "Status updated successfully");
             queryClient.invalidateQueries({ queryKey: ["couriers"] });
@@ -838,10 +838,16 @@ const Couriers = () => {
     // sale at once via updateCourierBySale, avoiding the per-row "Mixed" status drift a single
     // updateCourier call on just the summary row would cause.
     const groupStatusMutation = useMutation({
-        mutationFn: ({ saleId, status }: { saleId: number; status: string }) =>
-            courierService.updateCourierBySale(saleId, { status: status as CourierData["status"] }),
+        mutationFn: ({ saleId, status, confirmNoStockRestore }: { saleId: number; status: string; confirmNoStockRestore?: boolean }) =>
+            courierService.updateCourierBySale(saleId, { status: status as CourierData["status"], confirmNoStockRestore }),
         onSuccess: (res) => {
-            toast.success(res.data?.message || "Status updated successfully");
+            // Lines still Waiting for Stock don't move with the rest — say which, never silently.
+            const skipped = res.data?.skippedWaiting || [];
+            if (skipped.length > 0) {
+                toast(`Status updated, but left behind (still Waiting for Stock): ${skipped.join(", ")}`, { icon: "⚠️", duration: 8000 });
+            } else {
+                toast.success(res.data?.message || "Status updated successfully");
+            }
             queryClient.invalidateQueries({ queryKey: ["couriers"] });
             queryClient.invalidateQueries({ queryKey: ["courier-charge"] });
             setStatusGroup(null);
@@ -1164,7 +1170,9 @@ const Couriers = () => {
                     courier={statusCourier}
                     onClose={() => setStatusCourier(null)}
                     isSubmitting={statusMutation.isPending}
-                    onConfirm={(status) => statusCourier.id && statusMutation.mutate({ id: statusCourier.id, status })}
+                    onConfirm={(status, confirmNoStockRestore) =>
+                        statusCourier.id && statusMutation.mutate({ id: statusCourier.id, status, confirmNoStockRestore })
+                    }
                 />
             )}
 
@@ -1175,9 +1183,9 @@ const Couriers = () => {
                     productLabel={`${statusGroup.items.length} products`}
                     onClose={() => setStatusGroup(null)}
                     isSubmitting={groupStatusMutation.isPending}
-                    onConfirm={(status) =>
+                    onConfirm={(status, confirmNoStockRestore) =>
                         statusGroup.saleId &&
-                        groupStatusMutation.mutate({ saleId: statusGroup.saleId, status })
+                        groupStatusMutation.mutate({ saleId: statusGroup.saleId, status, confirmNoStockRestore })
                     }
                 />
             )}

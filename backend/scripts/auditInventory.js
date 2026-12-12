@@ -44,6 +44,8 @@ const run = async () => {
   console.log(`-> ${stockIssues} stock-tracked product(s) with mismatches`);
 
   // Reservations stuck on lines that will never be fulfilled (no open courier to fulfil them).
+  // Stock is deducted at Out for Delivery / Done, so a courier still Pending, Waiting for Stock or
+  // In Progress is an open one; a reservation left on an Out for Delivery / Done courier is a bug.
   const stuck = await q(`
     SELECT si.id AS saleItemId, si.saleId, sa.invoiceNumber, sa.status AS saleStatus, p.name, si.allocatedQuantity,
            si.backorderedQuantity,
@@ -53,7 +55,7 @@ const run = async () => {
       JOIN products p ON p.id = si.productId
      WHERE p.productType IN ('NON_SERIAL', 'HARDWARE_ORDER_BASED', 'SERIALIZED') AND p.isMasterProduct = 1
        AND si.allocatedQuantity > 0 AND si.fulfillmentStatus <> 'CANCELLED'
-       AND NOT EXISTS (SELECT 1 FROM couriers c WHERE c.saleItemId = si.id AND c.status IN ('PENDING', 'WAITING_FOR_STOCK'))
+       AND NOT EXISTS (SELECT 1 FROM couriers c WHERE c.saleItemId = si.id AND c.status IN ('PENDING', 'WAITING_FOR_STOCK', 'IN_PROGRESS'))
      ORDER BY si.id`);
   console.log(`\n=== RESERVED BUT NEVER SHIPPED (no open courier) — locks stock forever: ${stuck.length} line(s) ===`);
   for (const r of stuck) {
@@ -84,12 +86,17 @@ const run = async () => {
   const serialLines = await q(`
     SELECT si.productId, si.id AS saleItemId, sa.invoiceNumber,
            GREATEST(si.allocatedQuantity + si.fulfilledQuantity - si.returnedQuantity - COALESCE(h.held, 0), 0) AS unlinked,
+           -- Not dispatched yet, serial not picked by the Courier Worker yet: normal, not a problem.
+           GREATEST(si.allocatedQuantity - COALESCE(h.reservedHeld, 0), 0) AS awaitingPick,
+           -- Dispatched with no serial on record: a real problem (Fill it in the sale's serials).
+           GREATEST(si.fulfilledQuantity - si.returnedQuantity - COALESCE(h.soldHeld, 0), 0) AS shippedNoSerial,
            EXISTS (SELECT 1 FROM couriers c WHERE c.saleItemId = si.id AND c.status IN ('PENDING', 'WAITING_FOR_STOCK')) AS openCourier,
            (SELECT GROUP_CONCAT(DISTINCT c.status) FROM couriers c WHERE c.saleItemId = si.id) AS courierStatuses
       FROM sells_items si
       JOIN sells sa ON sa.id = si.saleId AND sa.status <> 'CANCELLED'
       JOIN products p ON p.id = si.productId AND p.productType = 'SERIALIZED'
-      LEFT JOIN (SELECT saleItemId, COUNT(*) AS held FROM serial_units
+      LEFT JOIN (SELECT saleItemId, COUNT(*) AS held, SUM(status = 'RESERVED') AS reservedHeld, SUM(status = 'SOLD') AS soldHeld
+                   FROM serial_units
                   WHERE status IN ('RESERVED', 'SOLD') AND saleItemId IS NOT NULL GROUP BY saleItemId) h ON h.saleItemId = si.id
      WHERE si.fulfillmentStatus <> 'CANCELLED'`);
 
@@ -100,18 +107,27 @@ const run = async () => {
     const claimed = lines.reduce((s, l) => s + n(l.unlinked), 0);
     const shown = Math.max(0, n(r.available) - claimed);
     const problems = [];
-    if (claimed > 0) {
+    const shippedNoSerial = lines.filter((l) => n(l.shippedNoSerial) > 0);
+    if (shippedNoSerial.length > 0) {
       problems.push(
-        `${claimed} unit(s) on sales with no serial on record (run scripts/backfillAutoPickSerials.js, then review): ` +
-          lines.map((l) => `${l.invoiceNumber} item #${l.saleItemId} x${l.unlinked} [courier ${l.courierStatuses || "none"}]`).join("; ")
+        `${shippedNoSerial.reduce((s, l) => s + n(l.shippedNoSerial), 0)} dispatched unit(s) with no serial on record (pick them via Fill in the sale's serials): ` +
+          shippedNoSerial.map((l) => `${l.invoiceNumber} item #${l.saleItemId} x${n(l.shippedNoSerial)} [courier ${l.courierStatuses || "none"}]`).join("; ")
       );
     }
+    // Informational only: reserved for a sale, waiting for the Courier Worker to pick a serial.
+    const awaitingPick = lines.filter((l) => n(l.awaitingPick) > 0);
     if (n(r.available) < claimed) problems.push(`claims (${claimed}) exceed AVAILABLE units (${r.available}) — over-sold`);
     if (n(r.returned) > 0) problems.push(`${r.returned} RETURNED unit(s) awaiting inspection — not counted as available (shown too LOW if they're back on the shelf)`);
-    if (problems.length || showAll) {
+    if (problems.length || showAll || awaitingPick.length) {
       if (problems.length) serialIssues++;
       console.log(`#${r.id} ${r.name} AVAILABLE=${n(r.available)} RESERVED=${n(r.reserved)} SOLD=${n(r.sold)} claimed-unpicked=${claimed} shown=${shown}`);
       for (const p of problems) console.log(`    ! ${p}`);
+      if (awaitingPick.length > 0) {
+        console.log(
+          `    · reserved, awaiting serial pick: ` +
+            awaitingPick.map((l) => `${l.invoiceNumber} item #${l.saleItemId} x${n(l.awaitingPick)} [courier ${l.courierStatuses || "none"}]`).join("; ")
+        );
+      }
     }
   }
   console.log(`-> ${serialIssues} serialized product(s) with issues`);

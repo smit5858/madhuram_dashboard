@@ -62,6 +62,8 @@ interface FormItem {
    *  of the searchable picker, without depending on whether the separate active-catalog
    *  products query has refetched yet. */
   isQuickProduct?: boolean;
+  /** Existing line already Out for Delivery / Done (from the sale detail) — quantity is locked. */
+  isDispatched?: boolean;
   /** Stable React list key, independent of array position — rows can be deleted from the
    *  middle, and an index-based key would make React reuse a ProductSearchSelect instance
    *  (which keeps its own internal display-text state) for a different row, leaving stale
@@ -435,11 +437,6 @@ const Sells = () => {
   // Saturday after 6 PM → Monday), editable, and shows the saved
   // value again when reopening an existing sale in Edit (see openEditModal).
   const [saleDate, setSaleDate] = useState(getBusinessISODate);
-  // Checked by default so the existing courier-entry behavior is unchanged unless the user
-  // explicitly opts out (e.g. a walk-in sale that isn't shipped). On Edit, this is re-initialized
-  // from the sale's actual current state (see openEditModal) instead of always defaulting true.
-  const [createCourierEntry, setCreateCourierEntry] = useState(true);
-
   // Cancel-sale dialog (restock / write-off) — the sale awaiting confirmation.
   const [saleToCancel, setSaleToCancel] = useState<SaleData | null>(null);
   // Starts empty rather than with one blank placeholder row — an untouched placeholder used to
@@ -781,7 +778,6 @@ const Sells = () => {
     setSellingAmountManuallyEdited(false);
     setNotes("");
     setSaleDate(getBusinessISODate());
-    setCreateCourierEntry(true);
     setItems([]);
     setOriginalItemsById({});
     setSelectedSale(null);
@@ -844,7 +840,6 @@ const Sells = () => {
     // doesn't silently overwrite an intentional discount/override.
     setSellingAmountManuallyEdited(savedSellingAmount > 0);
     setNotes(sale.notes || "");
-    setCreateCourierEntry(sale.hasCourierEntries ?? true);
     if (sale.items && sale.items.length > 0) {
       setItems(
         sale.items.map((i) => ({
@@ -855,6 +850,7 @@ const Sells = () => {
           productName: i.Product?.name || i.productName,
           notes: i.notes || undefined,
           isQuickProduct: i.Product?.isMasterProduct === false && i.Product?.name !== "Other",
+          isDispatched: !!i.isDispatched,
           _key: `existing-${i.id}`,
         }))
       );
@@ -1134,7 +1130,6 @@ const Sells = () => {
           sellingAmount: effectiveSellingAmount,
           notes: notes || undefined,
           saleDate,
-          createCourierEntry,
         },
       });
       return;
@@ -1202,7 +1197,6 @@ const Sells = () => {
       collectedAmount: paymentRowsTotal,
       notes: notes || undefined,
       saleDate,
-      createCourierEntry,
       items: payloadItems,
     };
   };
@@ -2299,6 +2293,8 @@ const Sells = () => {
                             min="1"
                             required
                             value={row.quantity}
+                            disabled={!!row.isDispatched}
+                            title={row.isDispatched ? "Already dispatched. Use Return or Exchange." : undefined}
                             onChange={(e) =>
                               handleQuantityChange(
                                 index,
@@ -2308,6 +2304,9 @@ const Sells = () => {
                             onWheel={blurNumberInputOnWheel}
                             className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#3d6fe0] focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                           />
+                          {row.isDispatched && (
+                            <p className="mt-0.5 text-[10px] leading-tight text-amber-700">Dispatched. Use Return or Exchange.</p>
+                          )}
                         </div>
 
                         {/* Selling Price per unit */}
@@ -2717,23 +2716,6 @@ const Sells = () => {
                   />
                 </div>
 
-                <div className="mt-3 flex items-center gap-2">
-                  <input
-                    id="createCourierEntry"
-                    type="checkbox"
-                    checked={createCourierEntry}
-                    onChange={(e) => setCreateCourierEntry(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-[#3d6fe0] focus:ring-[#3d6fe0]"
-                  />
-                  <label htmlFor="createCourierEntry" className="text-xs font-semibold text-slate-700">
-                    Create Courier Entry
-                  </label>
-                </div>
-                {selectedSale && (
-                  <p className="mt-0.5 text-[10px] text-slate-400">
-                    Changing this creates or cancels the shipment tracking entries for this sale's items.
-                  </p>
-                )}
               </div>
 
               {/* Action Buttons */}

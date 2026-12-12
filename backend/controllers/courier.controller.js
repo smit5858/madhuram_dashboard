@@ -14,6 +14,34 @@ const { createIncomeForCourier, syncIncomeForCourierUpdate, removeIncomeForCouri
 const COURIER_STATUSES = ["PENDING", "WAITING_FOR_STOCK", "IN_PROGRESS", "OUT_FOR_DELIVERY", "DONE"];
 const STATUS_RANK = { PENDING: 0, WAITING_FOR_STOCK: 1, IN_PROGRESS: 2, OUT_FOR_DELIVERY: 3, DONE: 4 };
 const DELIVERY_MODES = ["OFFICE_PICKUP", "COURIER"];
+
+// Stock is deducted at Out for Delivery / Done (see inventoryService.dispatchCourierLines) and
+// moving the status back does NOT put it back. Only Admin can move a status backward at all; from a
+// dispatched status to an earlier one, Admin must also send confirmNoStockRestore: true (the status
+// dialog's confirm), so the correction never passes silently.
+const NO_STOCK_RESTORE_MESSAGE = "Stock won't be restored. Use Cancel or Return for that.";
+const movesBackBeforeDispatch = (fromStatus, toStatus) =>
+  STATUS_RANK[fromStatus] >= STATUS_RANK.OUT_FOR_DELIVERY && STATUS_RANK[toStatus] < STATUS_RANK.OUT_FOR_DELIVERY;
+
+// A sale line's courier entry is the only way its reserved stock leaves (deducted at Out for
+// Delivery / Done — see inventoryService.dispatchCourierLines), so the entry can't be deleted while
+// the line still has stock reserved or awaited: the reservation would be stranded with nothing left
+// to dispatch or release it. Cancelling the sale or the item is the way to drop such a line.
+const UNDISPATCHED_DELETE_MESSAGE =
+  "This courier entry still has stock waiting to go out. Cancel the sale (or the item) instead of deleting the courier entry.";
+const hasUndispatchedStock = async (saleItemIds, transaction) => {
+  const ids = (saleItemIds || []).filter(Boolean);
+  if (ids.length === 0) return false;
+  const count = await SaleItem.count({
+    where: {
+      id: ids,
+      fulfillmentStatus: { [Op.ne]: "CANCELLED" },
+      [Op.or]: [{ allocatedQuantity: { [Op.gt]: 0 } }, { backorderedQuantity: { [Op.gt]: 0 } }],
+    },
+    transaction,
+  });
+  return count > 0;
+};
 // "review" = rows of sales flagged needsSerialReview (auto-picked serial not yet confirmed, or a
 // shipped unit with no serial at all — see inventory.service.js#refreshSerialReview).
 const ASSIGNMENT_STATUSES = ["all", "assigned", "unassigned", "review"];
@@ -670,6 +698,7 @@ exports.updateCourier = async (req, res) => {
       productName, charge, freePickup,
       courierName, trackId, kg, note, reason, entryDate, quantity,
       status, serialNumbers, serialNumber, direction, deliveryMode, to,
+      confirmNoStockRestore,
     } = req.body || {};
 
     if (direction !== undefined && direction !== "IN" && direction !== "OUT") {
@@ -764,6 +793,10 @@ exports.updateCourier = async (req, res) => {
         await t.rollback();
         return res.status(400).json({ success: false, message: "Cannot move a courier status backward" });
       }
+      if (movesBackBeforeDispatch(previousStatus, status) && confirmNoStockRestore !== true) {
+        await t.rollback();
+        return res.status(409).json({ success: false, code: "CONFIRM_NO_STOCK_RESTORE", message: NO_STOCK_RESTORE_MESSAGE });
+      }
       courier.status = status;
     }
     courier.pending = courier.status !== "DONE";
@@ -790,10 +823,12 @@ exports.updateCourier = async (req, res) => {
 
     await courier.save({ transaction: t });
 
-    // Leaving Pending means the goods are going out: any shipped unit still without a serial gets
-    // the oldest AVAILABLE unit auto-picked now (see inventoryService.ensureSerialsForLine).
-    if (courier.saleItemId && courier.status !== previousStatus && STATUS_RANK[courier.status] > STATUS_RANK.WAITING_FOR_STOCK) {
-      await inventoryService.ensureSerialsForLine({ saleItemId: courier.saleItemId, userId: user.id }, { transaction: t });
+    // Out for Delivery, or Done (Office Pickup handover): the goods leave now, so the line's
+    // reserved stock is deducted. Runs after reassignSerials above, so serials picked in this same
+    // save count; a serialized line without all its serials picked fails the whole save
+    // (see inventoryService.dispatchCourierLines).
+    if (courier.saleItemId && courier.status !== previousStatus && STATUS_RANK[courier.status] >= STATUS_RANK.OUT_FOR_DELIVERY) {
+      await inventoryService.dispatchCourierLines([courier.saleItemId], { userId: user.id, transaction: t });
     }
 
     // charge/freePickup/entryDate/direction/status(CANCELLED via order cancellation) can all
@@ -853,7 +888,7 @@ exports.updateCourierBySale = async (req, res) => {
   try {
     const { saleId } = req.params;
     const user = req.user;
-    const { status } = req.body || {};
+    const { status, confirmNoStockRestore } = req.body || {};
 
     if (status !== undefined && !COURIER_STATUSES.includes(status)) {
       await t.rollback();
@@ -895,12 +930,22 @@ exports.updateCourierBySale = async (req, res) => {
         await t.rollback();
         return res.status(400).json({ success: false, message: "Cannot move a courier status backward" });
       }
+      if (movesBackBeforeDispatch(previousStatus, status) && confirmNoStockRestore !== true) {
+        await t.rollback();
+        return res.status(409).json({ success: false, code: "CONFIRM_NO_STOCK_RESTORE", message: NO_STOCK_RESTORE_MESSAGE });
+      }
     }
 
     const entryDates = groupRows.map((c) => c.entryDate);
     const today = new Date().toISOString().slice(0, 10);
 
+    // Rows still Waiting for Stock can't move (their product isn't in stock yet) — they're left
+    // behind and named in the response, so the status change is never silently partial.
+    const skippedWaiting = [];
     for (const courier of groupRows) {
+      if (status !== undefined && status !== courier.status && courier.status === "WAITING_FOR_STOCK") {
+        skippedWaiting.push(courier.productName || `item #${courier.saleItemId}`);
+      }
       if (status !== undefined && status !== courier.status && courier.status !== "WAITING_FOR_STOCK") {
         courier.status = status;
         courier.pending = courier.status !== "DONE";
@@ -908,9 +953,9 @@ exports.updateCourierBySale = async (req, res) => {
           courier.completedDate = today;
         }
         await courier.save({ transaction: t });
-        // Same auto-pick on leaving Pending as updateCourier.
-        if (courier.saleItemId && STATUS_RANK[courier.status] > STATUS_RANK.WAITING_FOR_STOCK) {
-          await inventoryService.ensureSerialsForLine({ saleItemId: courier.saleItemId, userId: user.id }, { transaction: t });
+        // Same stock deduction at Out for Delivery / Done as updateCourier.
+        if (courier.saleItemId && STATUS_RANK[courier.status] >= STATUS_RANK.OUT_FOR_DELIVERY) {
+          await inventoryService.dispatchCourierLines([courier.saleItemId], { userId: user.id, transaction: t });
         }
       }
     }
@@ -948,7 +993,10 @@ exports.updateCourierBySale = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: "Courier shipment updated successfully",
+      message: skippedWaiting.length
+        ? `Status updated, except ${skippedWaiting.join(", ")} — still Waiting for Stock`
+        : "Courier shipment updated successfully",
+      skippedWaiting,
       data: updated,
     });
   } catch (err) {
@@ -983,15 +1031,14 @@ exports.deleteCourierBySale = async (req, res) => {
       return res.status(403).json({ success: false, message: "Insufficient permissions" });
     }
 
+    if (await hasUndispatchedStock(groupRows.map((c) => c.saleItemId), t)) {
+      await t.rollback();
+      return res.status(409).json({ success: false, message: UNDISPATCHED_DELETE_MESSAGE });
+    }
+
     const entryDates = groupRows.map((c) => c.entryDate);
     await Courier.destroy({ where: { saleId }, transaction: t, force: true });
     await recalculateCourierChargeForDates(entryDates, { transaction: t });
-    // Reserved units on these lines would otherwise stay locked forever — see
-    // inventoryService.fulfillCourierlessAllocations.
-    await inventoryService.fulfillCourierlessAllocations(
-      groupRows.map((c) => c.saleItemId),
-      { userId: user.id, transaction: t }
-    );
 
     await t.commit();
 
@@ -1310,6 +1357,11 @@ exports.deleteCourier = async (req, res) => {
       return;
     }
 
+    if (await hasUndispatchedStock([courier.saleItemId], t)) {
+      await t.rollback();
+      return res.status(409).json({ success: false, message: UNDISPATCHED_DELETE_MESSAGE });
+    }
+
     const { entryDate } = courier;
     // Remove the linked Income entry (if any) before the courier itself is gone — see
     // incomeSync.service.js#removeIncomeForCourier.
@@ -1317,13 +1369,9 @@ exports.deleteCourier = async (req, res) => {
     const { saleItemId, shipmentGroupId } = courier;
     await courier.destroy({ transaction: t, force: true });
     await recalculateCourierChargeForDates([entryDate], { transaction: t });
-    if (saleItemId) {
-      // The deleted line no longer waits on its shipment group, and the group may have been
-      // waiting only on it — fulfill both instead of leaving their reserved stock locked.
-      await inventoryService.fulfillCourierlessAllocations([saleItemId], { userId: user.id, transaction: t });
-      if (shipmentGroupId) {
-        await inventoryService.tryFulfillReadyGroup(shipmentGroupId, { userId: user.id, transaction: t });
-      }
+    if (saleItemId && shipmentGroupId) {
+      // The group may have been waiting only on the deleted row — release the rest for processing.
+      await inventoryService.tryFulfillReadyGroup(shipmentGroupId, { userId: user.id, transaction: t });
     }
 
     await t.commit();

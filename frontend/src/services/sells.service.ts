@@ -4,6 +4,9 @@ import type { ProductType } from "@/shared/enum/product-type";
 
 export interface SaleItemData {
   id?: number;
+  /** Read-only (sale detail): the line went Out for Delivery / Done — its quantity can't change
+   *  and it can't be cancelled; only Return / Exchange. */
+  isDispatched?: boolean;
   saleId?: number;
   productId: number;
   productName?: string;
@@ -140,10 +143,6 @@ export interface SaleData {
   hasCourierEntries?: boolean;
   /** Read-only: an auto-picked serial is still unconfirmed, or a shipped unit has no serial. */
   needsSerialReview?: boolean;
-  /** Write-only on update: flips whether the sale should have Courier record(s) for its items —
-   *  created/cancelled to match, without duplicating an existing one (see
-   *  orderService.setCourierEntryForSale). Omit to leave courier entries untouched. */
-  createCourierEntry?: boolean;
   notes?: string;
   createdBy?: number;
   items?: SaleItemData[];
@@ -249,6 +248,8 @@ export interface CancelSalePreview {
   paidAmount: number;
   hasCustomer: boolean;
   restockUnits: number;
+  /** Undispatched units released back to stock by either cancel option. */
+  releaseUnits: number;
   writeOffUnits: number;
   skippedProducts: number;
 }
@@ -280,9 +281,6 @@ export interface CreateSalePayload {
   notes?: string;
   /** The date this sale actually happened on. Defaults to today on the backend when omitted. */
   saleDate?: string;
-  /** Whether to create a Courier record for each order line after the sale is created.
-   *  Defaults to true on the backend when omitted. */
-  createCourierEntry?: boolean;
   items: Array<{
     productId: number;
     quantity: number;

@@ -80,9 +80,10 @@ const SerialUnit = sequelize.define(
       type: DataTypes.TEXT,
       allowNull: true,
     },
-    // Set when the system picked this unit for a sale that went out with no serial chosen
-    // (oldest AVAILABLE first, see inventory.service.js#autoPickSerials). Cleared by Confirm, or
-    // when the unit is swapped out or released back to AVAILABLE.
+    // Legacy: set when older code auto-picked this unit (oldest AVAILABLE first) for a sale that
+    // went out with no serial chosen. Serials are now only picked by the Courier Worker, so nothing
+    // sets it any more; existing flags are cleared by Confirm, or when the unit is swapped out or
+    // released back to AVAILABLE.
     autoPicked: {
       type: DataTypes.BOOLEAN,
       allowNull: false,

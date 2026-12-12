@@ -26,9 +26,8 @@ const attachLedgerBalances = async (sales) => {
 };
 
 // Attaches `hasCourierEntries` (whether the sale currently has at least one active,
-// non-CANCELLED Courier record) — the frontend uses this to correctly initialize the "Create
-// Courier Entry" checkbox when opening Edit Sell. One batched query for the whole list, not
-// N+1 — see orderService.setCourierEntryForSale for the toggle this flag reflects.
+// non-CANCELLED Courier record). One batched query for the whole list, not N+1. (Every new sale
+// gets courier entries — see orderService.ensureCourierEntriesForSale; this flag is informational.)
 const attachCourierEntryFlags = async (sales) => {
   const saleIds = sales.map((s) => s.id).filter(Boolean);
   if (saleIds.length === 0) return sales;
@@ -139,7 +138,9 @@ const buildSalesWhere = async (user, query) => {
 exports.createSale = async (req, res) => {
   try {
     const user = req.user;
-    const sale = await orderService.createOrder({ ...req.body, userId: user.id });
+    // Every sale gets courier entries (Courier and Office Pickup alike): the Courier Worker picks
+    // serials there and stock is deducted at dispatch. A client-sent createCourierEntry is ignored.
+    const sale = await orderService.createOrder({ ...req.body, createCourierEntry: true, userId: user.id });
     return res.status(201).json({ success: true, message: "Sale created successfully", data: sale });
   } catch (err) {
     return errorResponse(res, err);
@@ -335,7 +336,7 @@ exports.getSaleById = async (req, res) => {
           include: [
             { model: Product, attributes: ["id", "name", "description", "productType", "isMasterProduct"] },
             { model: SerialUnit, attributes: ["id", "serialNumber", "status", "autoPicked", "confirmedAt"] },
-            { model: Courier, attributes: ["id", "courierName", "trackId", "pending", "completedDate", "quantity"] },
+            { model: Courier, attributes: ["id", "courierName", "trackId", "pending", "completedDate", "quantity", "status"] },
           ],
         },
         { model: User, as: "creator", attributes: ["id", "name", "email"] },
@@ -374,6 +375,11 @@ exports.getSaleById = async (req, res) => {
     }
 
     const [data] = await attachCourierEntryFlags(await attachLedgerBalances([sale]));
+    // Per-item: dispatched lines can't change quantity or be cancelled (orderService.isLineDispatched)
+    // — lets the Edit form lock them instead of failing on save.
+    for (const item of data.items || []) {
+      item.isDispatched = orderService.isLineDispatched(item, item.Product, item.Couriers);
+    }
     return res.status(200).json({ success: true, data });
   } catch (err) {
     return errorResponse(res, err);
@@ -436,7 +442,6 @@ exports.updateSale = async (req, res) => {
       status,
       notes,
       saleDate,
-      createCourierEntry,
       to,
       courierName,
       courierCharge,
@@ -544,13 +549,10 @@ exports.updateSale = async (req, res) => {
       }
     }
 
-    // "Create Courier Entry" toggle — create/cancel Courier tracking rows to match, never
-    // duplicating an existing one. See orderService.setCourierEntryForSale.
-    if (createCourierEntry !== undefined) {
-      await orderService.setCourierEntryForSale(
-        { saleId: sale.id, createCourierEntry: !!createCourierEntry, userId: user.id },
-        { transaction: t }
-      );
+    // Every line with stock still to go out has a courier entry — creates them on a Lead's
+    // placeholder sale's first save; a no-op otherwise. See orderService.ensureCourierEntriesForSale.
+    if (sale.status !== "CANCELLED") {
+      await orderService.ensureCourierEntriesForSale({ saleId: sale.id, userId: user.id }, { transaction: t });
     }
 
     // Edited courier charge → update the linked Outgoing Courier row (and the monthly Courier

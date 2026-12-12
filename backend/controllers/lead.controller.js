@@ -53,8 +53,9 @@ const ensureSaleForLead = async (lead) => {
       items: [{ productId: lead.productId, quantity: lead.quantity, sellingPrice: initialSellingPrice }],
       userId: lead.createdBy,
       leadId: lead.id,
-      // Only the Sale itself gets created here — no Courier entry (the assigned Sales member
-      // opts into shipping via the checkbox once the sale's real details are filled in) and no
+      // Only the Sale itself gets created here — no Courier entry yet (it's created on the sale's
+      // first save in Sells, once its real details are filled in; the stock stays reserved till
+      // then — see orderService.ensureCourierEntriesForSale) and no
       // Account entry (nothing to book yet at sellingAmount/collectedAmount 0; the entry is
       // created automatically the first time the Sales member saves real amounts — see
       // incomeSync.service.js#syncIncomeForSaleUpdate).

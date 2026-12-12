@@ -1,16 +1,22 @@
 import { useState } from "react";
-import { XCircle } from "lucide-react";
+import { useSelector } from "react-redux";
+import { AlertTriangle, XCircle } from "lucide-react";
+import type { RootState } from "@/store/store";
 import type { CourierData } from "../../../services/courier.service";
 import { STATUS_LABEL, STATUS_HELPER, type CourierStatus } from "../../../shared/constants/courierStatus";
 
 // Waiting for Stock is system-managed (see updateCourier's WAITING_FOR_STOCK guard) — it's
 // shown here only when the courier is currently in that state, and is never selectable.
 const SELECTABLE_STATUSES: CourierStatus[] = ["PENDING", "IN_PROGRESS", "OUT_FOR_DELIVERY", "DONE"];
+// Same order as the backend's STATUS_RANK (courier.controller.js).
+const STATUS_RANK: Record<string, number> = { PENDING: 0, WAITING_FOR_STOCK: 1, IN_PROGRESS: 2, OUT_FOR_DELIVERY: 3, DONE: 4 };
+const DISPATCHED_RANK = STATUS_RANK.OUT_FOR_DELIVERY;
 
 interface CourierStatusModalProps {
   courier: CourierData;
   onClose: () => void;
-  onConfirm: (status: CourierStatus) => void;
+  /** confirmNoStockRestore is true only when an Admin confirmed moving a dispatched courier back. */
+  onConfirm: (status: CourierStatus, confirmNoStockRestore?: boolean) => void;
   isSubmitting?: boolean;
   /** Overrides the subtitle's product line — used when updating a whole shipment group at once
    *  (see Couriers.tsx's group Truck action), where "productName" would only reflect one product. */
@@ -22,6 +28,19 @@ const CourierStatusModal = ({ courier, onClose, onConfirm, isSubmitting, product
   const currentStatus = (courier.status as CourierStatus) || "PENDING";
   const isWaiting = currentStatus === "WAITING_FOR_STOCK";
   const [status, setStatus] = useState<CourierStatus>(isWaiting ? "PENDING" : currentStatus);
+  const isAdmin = useSelector((state: RootState) => state.auth.role) === "Admin";
+  // Stock is deducted at Out for Delivery / Done and moving back doesn't restore it (the backend
+  // refuses the move without confirmNoStockRestore). Non-Admin can't move backward at all.
+  const [confirmingNoRestore, setConfirmingNoRestore] = useState(false);
+  const isBackward = (value: CourierStatus) => (STATUS_RANK[value] ?? 0) < (STATUS_RANK[currentStatus] ?? 0);
+  const movesBackFromDispatch = (STATUS_RANK[currentStatus] ?? 0) >= DISPATCHED_RANK && (STATUS_RANK[status] ?? 0) < DISPATCHED_RANK;
+  const handleSave = () => {
+    if (movesBackFromDispatch && !confirmingNoRestore) {
+      setConfirmingNoRestore(true);
+      return;
+    }
+    onConfirm(status, movesBackFromDispatch);
+  };
 
   return (
     <div
@@ -53,10 +72,13 @@ const CourierStatusModal = ({ courier, onClose, onConfirm, isSubmitting, product
         )}
 
         <fieldset disabled={isWaiting} className="space-y-2 disabled:opacity-50">
-          {SELECTABLE_STATUSES.map((value) => (
+          {SELECTABLE_STATUSES.map((value) => {
+            const locked = !isAdmin && isBackward(value);
+            return (
             <label
               key={value}
-              className={`flex items-start gap-2 rounded-lg border p-3 transition ${isWaiting ? "cursor-not-allowed" : "cursor-pointer"} ${
+              title={locked ? "Only Admin can move a courier status backward" : undefined}
+              className={`flex items-start gap-2 rounded-lg border p-3 transition ${isWaiting || locked ? "cursor-not-allowed opacity-50" : "cursor-pointer"} ${
                 status === value ? "border-[#3d6fe0] bg-blue-50/60" : "border-slate-200 hover:bg-slate-50"
               }`}
             >
@@ -65,7 +87,11 @@ const CourierStatusModal = ({ courier, onClose, onConfirm, isSubmitting, product
                 name="courier-status"
                 value={value}
                 checked={status === value}
-                onChange={() => setStatus(value)}
+                disabled={locked}
+                onChange={() => {
+                  setStatus(value);
+                  setConfirmingNoRestore(false);
+                }}
                 className="mt-0.5 h-4 w-4 border-slate-300 text-[#3d6fe0] focus:ring-[#3d6fe0]"
               />
               <span className="text-xs text-slate-700">
@@ -74,8 +100,19 @@ const CourierStatusModal = ({ courier, onClose, onConfirm, isSubmitting, product
                 {STATUS_HELPER[value]}
               </span>
             </label>
-          ))}
+            );
+          })}
         </fieldset>
+
+        {confirmingNoRestore && (
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              <span className="font-semibold">Stock won't be restored.</span> Use Cancel or Return for that. Click{" "}
+              <span className="font-semibold">Move back anyway</span> to change only the status.
+            </span>
+          </div>
+        )}
 
         <div className="mt-4 flex justify-end gap-2">
           <button
@@ -88,10 +125,12 @@ const CourierStatusModal = ({ courier, onClose, onConfirm, isSubmitting, product
           <button
             type="button"
             disabled={isSubmitting || isWaiting}
-            onClick={() => onConfirm(status)}
-            className="rounded-lg bg-[#3d6fe0] px-4 py-2 text-xs font-bold text-white hover:bg-[#3162d2] disabled:opacity-50"
+            onClick={handleSave}
+            className={`rounded-lg px-4 py-2 text-xs font-bold text-white disabled:opacity-50 ${
+              confirmingNoRestore ? "bg-amber-600 hover:bg-amber-700" : "bg-[#3d6fe0] hover:bg-[#3162d2]"
+            }`}
           >
-            {isSubmitting ? "Saving..." : "Save Status"}
+            {isSubmitting ? "Saving..." : confirmingNoRestore ? "Move back anyway" : "Save Status"}
           </button>
         </div>
       </div>
