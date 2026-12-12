@@ -1,4 +1,4 @@
-import { getBusinessISODate } from "@/shared/utils/date";
+import { getBusinessISODate, getTodayISODate } from "@/shared/utils/date";
 
 export type RangePreset = "today" | "week" | "month" | "custom";
 
@@ -19,13 +19,16 @@ const parseISO = (value: string) => {
 };
 
 /**
- * Date range for a preset. "Today" is the business date (an entry made after 6 PM is dated the
- * next business day), same as Income's Today button, so tonight's entries aren't missed. The
- * week starts on Monday (the business is closed on Sunday).
+ * Date range for a preset. "Today" is the calendar date only. Week/Month run to the business
+ * date (an entry made after 6 PM is dated the next business day) so tonight's entries aren't
+ * missed. The week starts on Monday (the business is closed on Sunday).
  */
 export const getPresetRange = (preset: Exclude<RangePreset, "custom">): { from: string; to: string } => {
+  if (preset === "today") {
+    const calendarToday = getTodayISODate();
+    return { from: calendarToday, to: calendarToday };
+  }
   const today = getBusinessISODate();
-  if (preset === "today") return { from: today, to: today };
   const date = parseISO(today);
   if (preset === "week") {
     const offset = (date.getDay() + 6) % 7; // Monday = 0

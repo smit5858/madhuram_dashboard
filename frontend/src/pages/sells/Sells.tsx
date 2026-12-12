@@ -36,7 +36,7 @@ import ProductSearchSelect from "@/pages/sells/components/ProductSearchSelect";
 import PaymentsEditor from "@/pages/sells/components/PaymentsEditor";
 import { validatePaymentRows, sumPaymentRows, needsBankAccount, PAYMENT_ENTRY_METHODS, type PaymentRow, type PaymentEntryMethod } from "@/pages/sells/utils/paymentRows";
 import { blurNumberInputOnWheel } from "@/shared/utils/input";
-import { formatDisplayDate, getBusinessISODate, getFirstOfMonthISODate } from "@/shared/utils/date";
+import { formatDisplayDate, getBusinessISODate, getFirstOfMonthISODate, getTodayISODate } from "@/shared/utils/date";
 import { normalizePhoneDigits, formatPhoneDisplay } from "@/shared/utils/phone";
 import { FEED_BATCH_SIZE } from "@/shared/constants/pagination";
 import { flattenUniqueById, getNextPageParam } from "@/shared/utils/pagination";
@@ -197,9 +197,9 @@ const Sells = () => {
   const initialSerialReview = searchParams.get("serialReview") === "1";
 
   // Filters State
-  // No date range by default. The "Today" button narrows to the current business day's sales
-  // (after 6 PM that is tomorrow, Saturday after 6 PM Monday — see getBusinessISODate).
-  const [today] = useState(getBusinessISODate);
+  // No date range by default. The "Today" button narrows to today's calendar date only (not the
+  // business date, which rolls to tomorrow after 6 PM).
+  const [today] = useState(getTodayISODate);
   const [appliedFilters, setAppliedFilters] = useState<SalesFilters>({
     ...(initialSerialReview ? { needsSerialReview: true } : {}),
     ...(initialStatus ? { status: initialStatus } : {}),
@@ -213,7 +213,8 @@ const Sells = () => {
   const totalsFilters: SalesFilters = {
     ...appliedFilters,
     page: undefined,
-    ...(hasDateFilter ? {} : { startDate: getFirstOfMonthISODate(), endDate: today }),
+    // Month totals run to the business date so sales entered after 6 PM (dated tomorrow) still count.
+    ...(hasDateFilter ? {} : { startDate: getFirstOfMonthISODate(), endDate: getBusinessISODate() }),
   };
   const totalsPeriodLabel =
     appliedFilters.startDate === today && appliedFilters.endDate === today

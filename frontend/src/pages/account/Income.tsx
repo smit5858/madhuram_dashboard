@@ -11,7 +11,7 @@ import { incomeFilterSchema, type IncomeFilterValues } from "@/validation/income
 import { useDebounce } from "@/hook/useDebounce";
 import { PAYMENT_METHOD_OPTIONS } from "@/shared/constants/paymentMethod";
 import { STATUS_LABEL, STATUS_BADGE_CLASS } from "@/shared/constants/courierStatus";
-import { formatDisplayDate, getBusinessISODate } from "@/shared/utils/date";
+import { formatDisplayDate, getTodayISODate } from "@/shared/utils/date";
 import { FEED_BATCH_SIZE } from "@/shared/constants/pagination";
 import { flattenUniqueById, getNextPageParam } from "@/shared/utils/pagination";
 import InfiniteScrollFooter from "@/shared/components/InfiniteScrollFooter";
@@ -248,8 +248,8 @@ const Income = () => {
       appliedFilters.startDate ||
       appliedFilters.endDate
   );
-  // Business date, not calendar date: an entry made after 6 PM is dated the next business day.
-  const today = getBusinessISODate();
+  // Calendar date: the Today filter shows only today's date, even after 6 PM.
+  const today = getTodayISODate();
   const isTodayActive = appliedFilters.startDate === today && appliedFilters.endDate === today;
 
   const handleToday = () => {
