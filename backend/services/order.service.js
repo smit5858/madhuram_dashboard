@@ -4,7 +4,7 @@ const sequelize = require("../config/db");
 const { Sale, SaleItem, Product, Stock, StockMovement, SerialUnit, Customer, Courier, Payment, SaleBankAccount, CustomerLedgerEntry, AccountEntry, SaleCancellationLog } = require("../models");
 const inventoryService = require("./inventory.service");
 const { notify } = require("./notification.service");
-const { createIncomeForSale, removeIncomeForSale, removeIncomeForCourier } = require("./incomeSync.service");
+const { createIncomeForSale, removeIncomeForSale, removeIncomeForCourier, syncIncomeForSaleUpdate } = require("./incomeSync.service");
 const { recalculateDay } = require("./dailyBalance.service");
 const { getBusinessDate } = require("../helper/businessDate");
 const customerLedgerService = require("./customerLedger.service");
@@ -78,6 +78,37 @@ const assertLineNotDispatched = async (item, { transaction }) => {
 // the figure payments are measured against everywhere (pendingAmount, paymentStatus, "how much
 // is left to collect"), not sellingAmount alone.
 const computeOrderTotal = (sellingAmount, courierCharge) => (parseFloat(sellingAmount) || 0) + (parseFloat(courierCharge) || 0);
+
+// A sale line's value (sellingPrice is per unit). A cancelled line is worth nothing.
+const lineValue = (item) => (item.fulfillmentStatus === "CANCELLED" ? 0 : (parseInt(item.quantity) || 0) * (parseFloat(item.sellingPrice) || 0));
+
+// Keeps a sale's money in step after one of its lines was added, removed, swapped or re-priced
+// before dispatch: shifts sellingAmount by the change in line value (so a header discount is kept),
+// then recomputes pending/payment status and resyncs the customer ledger debit and the Income entry
+// (incl. its product summary) — the same steps as sells.controller.js#updateSale. Runs inside the
+// caller's transaction; returns the Income entry date to recalculate AFTER commit (or null).
+const applySaleLineValueChange = async (saleId, valueDelta, { userId, transaction: t }) => {
+  const sale = await Sale.findByPk(saleId, { transaction: t, lock: true });
+  if (!sale || sale.status === "CANCELLED") return null;
+  const delta = Math.round((parseFloat(valueDelta) || 0) * 100) / 100;
+  if (delta !== 0) {
+    sale.sellingAmount = Math.max(0, Math.round(((parseFloat(sale.sellingAmount) || 0) + delta) * 100) / 100);
+    sale.pendingAmount = Math.max(0, computeOrderTotal(sale.sellingAmount, sale.courierCharge) - (parseFloat(sale.collectedAmount) || 0));
+    sale.paymentStatus = computePaymentStatus({
+      sellingAmount: parseFloat(sale.sellingAmount),
+      collectedAmount: parseFloat(sale.collectedAmount) || 0,
+      refundedAmount: parseFloat(sale.refundedAmount) || 0,
+      courierCharge: parseFloat(sale.courierCharge) || 0,
+    });
+    await customerLedgerService.updateSaleDebit(sale.id, sale.customerId, computeOrderTotal(sale.sellingAmount, sale.courierCharge), {
+      transaction: t,
+      userId,
+    });
+    await customerLedgerService.syncSaleLedger(sale, { transaction: t, userId });
+    await sale.save({ transaction: t });
+  }
+  return syncIncomeForSaleUpdate(sale, { transaction: t, refreshProducts: true });
+};
 
 // Validates and normalizes a `payments` array — the multi-payment-method entry point used by both
 // createOrder (initial payment(s) on a brand-new sale) and applyPaymentsToSale (topping up an
@@ -1485,20 +1516,47 @@ const cancelOrder = async ({ saleId, userId, reason, restock, ipAddress }) => {
 };
 
 
-// Narrower cancellation of a single order line — same defective-aware release/return handling
-// as cancelOrder, scoped to one line item.
+// Removes one line from a sale before dispatch (the "Remove" button in Sells → Edit): releases its
+// reservation, frees any serials the Courier Worker picked (back to AVAILABLE), cancels its courier
+// row, and takes the line's value off the sale total + customer ledger + Income entry. A dispatched
+// line is refused ("Use Return or Exchange"); so is the sale's last line (cancel the sale instead).
 const cancelOrderItem = async ({ saleId, saleItemId, userId, reason, defective }) => {
   const t = await sequelize.transaction();
+  let incomeEntryDate = null;
   try {
+    const sale = await Sale.findByPk(saleId, { transaction: t, lock: true });
+    if (!sale) {
+      const err = new Error("Sale not found");
+      err.statusCode = 404;
+      throw err;
+    }
+    if (sale.status === "CANCELLED") {
+      const err = new Error("This sale is already cancelled");
+      err.statusCode = 409;
+      throw err;
+    }
     const item = await SaleItem.findOne({ where: { id: saleItemId, saleId }, transaction: t, lock: true });
     if (!item) {
       const err = new Error("Order item not found");
       err.statusCode = 404;
       throw err;
     }
-    if (item.fulfillmentStatus === "CANCELLED") return item;
+    if (item.fulfillmentStatus === "CANCELLED") {
+      await t.rollback();
+      return item;
+    }
     // A dispatched line is never cancelled here (that used to run a silent return).
     await assertLineNotDispatched(item, { transaction: t });
+    const otherActiveLines = await SaleItem.count({
+      where: { saleId, id: { [Op.ne]: item.id }, fulfillmentStatus: { [Op.ne]: "CANCELLED" } },
+      transaction: t,
+    });
+    if (otherActiveLines === 0) {
+      const err = new Error("This is the sale's only product. Use Cancel Sale instead.");
+      err.statusCode = 409;
+      throw err;
+    }
+    const removedValue = lineValue(item);
 
     const toRelease = item.allocatedQuantity;
     if (toRelease > 0) {
@@ -1509,7 +1567,7 @@ const cancelOrderItem = async ({ saleId, saleItemId, userId, reason, defective }
         );
       } else {
         await inventoryService.releaseReservation(
-          { productId: item.productId, saleItemId: item.id, quantity: toRelease, userId, reason: reason || "Order item cancelled" },
+          { productId: item.productId, saleItemId: item.id, quantity: toRelease, userId, reason: reason || "Order item cancelled", clearSerials: true },
           { transaction: t }
         );
       }
@@ -1544,8 +1602,10 @@ const cancelOrderItem = async ({ saleId, saleItemId, userId, reason, defective }
     }
 
     await inventoryService.recomputeSaleFulfillmentStatus(saleId, { transaction: t });
+    incomeEntryDate = await applySaleLineValueChange(saleId, -removedValue, { userId, transaction: t });
 
     await t.commit();
+    if (incomeEntryDate) await recalculateDay(incomeEntryDate);
     await sweepBackordersAfterCommit([item.productId]);
     return item;
   } catch (err) {

@@ -279,7 +279,9 @@ const reserveStock = async ({ productId, saleItemId, quantity, userId }, { trans
 };
 
 // Releases a previously-reserved (not yet fulfilled) quantity back to available stock.
-const releaseReservation = async ({ productId, saleItemId, quantity, userId, reason }, { transaction } = {}) => {
+// `clearSerials`: free EVERY unit the line has picked (not just the surplus), so the Courier Worker
+// picks again from scratch — used when a line's quantity is lowered before dispatch.
+const releaseReservation = async ({ productId, saleItemId, quantity, userId, reason, clearSerials = false }, { transaction } = {}) => {
   return withTransaction(transaction, async (t) => {
     if (!quantity || quantity <= 0) return;
     const product = await Product.findByPk(productId, { transaction: t });
@@ -327,13 +329,25 @@ const releaseReservation = async ({ productId, saleItemId, quantity, userId, rea
       transaction: t,
     });
     const stillNeeded = item ? Math.max(0, expectedSerialCount(item) - quantity) : 0;
-    const units = reservedUnits.slice(0, Math.max(0, Math.min(quantity, heldCount - stillNeeded)));
+    const units = clearSerials ? reservedUnits : reservedUnits.slice(0, Math.max(0, Math.min(quantity, heldCount - stillNeeded)));
     for (const unit of units) {
       unit.status = "AVAILABLE";
       unit.saleItemId = null;
       Object.assign(unit, CLEAR_PICK_FIELDS);
       await unit.save({ transaction: t });
     }
+    await logSerialHistory(
+      units.map((u) => ({
+        serialId: u.id,
+        productId,
+        saleId: item ? item.saleId : null,
+        saleItemId,
+        action: "RELEASE",
+        fromSerial: u.serialNumber,
+        userId: userId || null,
+      })),
+      { transaction: t }
+    );
 
     await StockMovement.create(
       {
@@ -403,6 +417,19 @@ const writeOffReservation = async ({ productId, saleItemId, quantity, userId, re
       unit.notes = reason || unit.notes;
       await unit.save({ transaction: t });
     }
+    const owner = units.length ? await SaleItem.findByPk(saleItemId, { attributes: ["saleId"], transaction: t }) : null;
+    await logSerialHistory(
+      units.map((u) => ({
+        serialId: u.id,
+        productId,
+        saleId: owner ? owner.saleId : null,
+        saleItemId,
+        action: "CANCEL_WRITEOFF",
+        fromSerial: u.serialNumber,
+        userId: userId || null,
+      })),
+      { transaction: t }
+    );
 
     await StockMovement.create(
       {

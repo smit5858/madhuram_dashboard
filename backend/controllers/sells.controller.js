@@ -864,12 +864,14 @@ exports.returnOrderItem = async (req, res) => {
 // POST /sells/:id/items/:itemId/cancel
 exports.cancelOrderItem = async (req, res) => {
   try {
-    const { id, itemId } = req.params;
+    const { itemId } = req.params;
     const user = req.user;
     const { reason, defective } = req.body || {};
+    const owned = await findOwnedSale(req, res, "Forbidden: You do not have permission to update this sale");
+    if (!owned) return;
 
-    const item = await orderService.cancelOrderItem({ saleId: id, saleItemId: itemId, reason, defective: !!defective, userId: user.id });
-    return res.status(200).json({ success: true, message: "Order item cancelled successfully", data: item });
+    const item = await orderService.cancelOrderItem({ saleId: owned.id, saleItemId: itemId, reason, defective: !!defective, userId: user.id });
+    return res.status(200).json({ success: true, message: "Product removed from the sale", data: item });
   } catch (err) {
     return errorResponse(res, err);
   }

@@ -9,7 +9,8 @@ const { getBusinessDate } = require("../helper/businessDate");
  */
 const buildSaleProductSummary = async (saleId, { transaction } = {}) => {
   const items = await SaleItem.findAll({
-    where: { saleId },
+    // Lines removed from the sale (cancelled) don't belong in its summary.
+    where: { saleId, fulfillmentStatus: { [Op.ne]: "CANCELLED" } },
     include: [{ model: Product, attributes: ["id", "name"] }],
     transaction,
   });
@@ -84,7 +85,9 @@ const createIncomeForSale = async (sale, { transaction, userId }) => {
  *
  * Returns the entryDate that needs recalculating (or null if nothing changed).
  */
-const syncIncomeForSaleUpdate = async (sale, { transaction }) => {
+// `refreshProducts`: also rebuild the product/serial summary — for edits that add, remove or swap
+// a sale's lines (order.service.js#applySaleLineValueChange).
+const syncIncomeForSaleUpdate = async (sale, { transaction, refreshProducts = false }) => {
   const existing = await AccountEntry.unscoped().findOne({
     where: { referenceType: "sale", referenceId: sale.id },
     transaction,
@@ -103,6 +106,11 @@ const syncIncomeForSaleUpdate = async (sale, { transaction }) => {
     existing.customerPhone = sale.customerNumber || null;
     existing.amount = parseFloat(sale.collectedAmount) || 0;
     existing.paymentMethod = sale.paymentMethod || null;
+    if (refreshProducts) {
+      const { productName, serialNumber } = await buildSaleProductSummary(sale.id, { transaction });
+      existing.productName = productName;
+      existing.serialNumber = serialNumber;
+    }
     await existing.save({ transaction });
     return existing.entryDate;
   }

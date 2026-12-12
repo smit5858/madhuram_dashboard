@@ -404,6 +404,11 @@ const updateSaleItem = (
   data: { quantity?: number; sellingPrice?: number; notes?: string }
 ) => httpService.put<{ success: boolean; message: string; data: SaleItemData }>(`/sells/${saleId}/items/${itemId}`, data);
 
+// Removes a line from a sale before dispatch — releases its stock/serials, cancels its courier row
+// and takes its value off the sale total. Refused once dispatched ("Use Return or Exchange").
+const cancelSaleItem = (saleId: number, itemId: number, data: { reason?: string } = {}) =>
+  httpService.post<{ success: boolean; message: string; data: SaleItemData }>(`/sells/${saleId}/items/${itemId}/cancel`, data);
+
 // ---- Serial review: auto-picked serials and shortfalls (Sales or Courier team) ----
 const getSaleSerials = (saleId: number) =>
   httpService.get<{ success: boolean; data: SaleSerialsData }>(`/sells/${saleId}/serials`);
@@ -449,4 +454,5 @@ export default {
   quickAddProduct,
   addSaleItem,
   updateSaleItem,
+  cancelSaleItem,
 };

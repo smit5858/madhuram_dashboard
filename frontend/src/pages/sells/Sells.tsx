@@ -449,6 +449,8 @@ const Sells = () => {
   // diff against the live `items` state and only send updateSaleItem for lines the user
   // actually changed.
   const [originalItemsById, setOriginalItemsById] = useState<Record<number, { quantity: number; sellingPrice: number; notes?: string }>>({});
+  // Existing lines the user removed in Edit — cancelled on the backend when the form is saved.
+  const [removedItemIds, setRemovedItemIds] = useState<number[]>([]);
 
   // The pinned "Other" product field option — a real, non-catalog Product row (isMasterProduct:
   // false, productType SOFTWARE) seeded once on the backend (see server.js#ensureOtherProductSeeded).
@@ -575,6 +577,11 @@ const Sells = () => {
     setLastSyncedItemsTotal(calculatedItemsTotal);
     if (!sellingAmountManuallyEdited) {
       setManualSellingAmount(String(calculatedItemsTotal));
+    } else if (selectedSale) {
+      // Editing a saved sale: keep its discount/override but follow line changes (add, remove,
+      // swap, qty/price) — the backend shifts the saved total by the same amount.
+      const shifted = (Number(manualSellingAmount) || 0) + calculatedItemsTotal - lastSyncedItemsTotal;
+      setManualSellingAmount(String(Math.max(0, Math.round(shifted * 100) / 100)));
     }
   }
 
@@ -780,6 +787,7 @@ const Sells = () => {
     setSaleDate(getBusinessISODate());
     setItems([]);
     setOriginalItemsById({});
+    setRemovedItemIds([]);
     setSelectedSale(null);
   };
 
@@ -827,7 +835,9 @@ const Sells = () => {
     // (a legacy/bad record) so the field never opens showing an incorrect 0 — computed directly
     // from `sale.items` rather than the `calculatedItemsTotal` memo, since the `items` state
     // update below hasn't taken effect yet at this point in the function.
-    const saleItemsTotal = (sale.items || []).reduce(
+    // Lines removed earlier (cancelled) aren't part of the sale any more.
+    const activeSaleItems = (sale.items || []).filter((i) => i.fulfillmentStatus !== "CANCELLED");
+    const saleItemsTotal = activeSaleItems.reduce(
       (sum, i) => sum + (Number(i.quantity) || 0) * (Number(i.sellingPrice) || 0),
       0
     );
@@ -839,10 +849,13 @@ const Sells = () => {
     // A sale that already has a real recorded amount keeps it fixed (true) so editing items
     // doesn't silently overwrite an intentional discount/override.
     setSellingAmountManuallyEdited(savedSellingAmount > 0);
+    // Loading the lines isn't a line change — don't shift the saved total by it.
+    setLastSyncedItemsTotal(saleItemsTotal);
+    setRemovedItemIds([]);
     setNotes(sale.notes || "");
-    if (sale.items && sale.items.length > 0) {
+    if (activeSaleItems.length > 0) {
       setItems(
-        sale.items.map((i) => ({
+        activeSaleItems.map((i) => ({
           id: i.id,
           productId: i.productId,
           quantity: i.quantity,
@@ -856,7 +869,7 @@ const Sells = () => {
       );
       setOriginalItemsById(
         Object.fromEntries(
-          sale.items
+          activeSaleItems
             .filter((i) => i.id != null)
             .map((i) => [i.id as number, { quantity: Number(i.quantity), sellingPrice: Number(i.sellingPrice), notes: i.notes || undefined }])
         )
@@ -935,7 +948,10 @@ const Sells = () => {
 
   // Removing a row is always allowed while composing the sale, including down to zero rows —
   // "at least one product item" is only enforced at final submit time (see handleSubmit).
+  // An existing (saved) line is only queued here — it's cancelled on the backend on Save.
   const handleRemoveItemRow = (index: number) => {
+    const removedId = items[index]?.id;
+    if (removedId) setRemovedItemIds((prev) => (prev.includes(removedId) ? prev : [...prev, removedId]));
     setItems((prev) => prev.filter((_, i) => i !== index));
   };
 
@@ -1104,6 +1120,11 @@ const Sells = () => {
             const savedId = row.id;
             setOriginalItemsById((prev) => ({ ...prev, [savedId]: { quantity: newQuantity, sellingPrice: newPrice, notes: newNotes || undefined } }));
           }
+        }
+        // Removed lines last, so a sale whose old line is replaced by a new one is never empty.
+        for (const removedId of removedItemIds) {
+          await saleService.cancelSaleItem(saleId, removedId, { reason: "Removed from the sale in Edit" });
+          setRemovedItemIds((prev) => prev.filter((id) => id !== removedId));
         }
       } catch (caught) {
         const err = caught as ApiErrorLike;
@@ -2174,7 +2195,7 @@ const Sells = () => {
                 </div>
                 {selectedSale && (
                   <p className="mb-3 text-[10px] text-slate-400">
-                    Quantity and price can be edited, and new products added, at any time. An existing line's product can't be swapped — remove it isn't available either; cancel the affected item instead if it was added in error.
+                    Before dispatch you can change quantity and price, add products, or remove a product. After dispatch use Return or Exchange.
                   </p>
                 )}
 
@@ -2343,20 +2364,19 @@ const Sells = () => {
                           </span>
                         </div>
 
-                        {/* Remove Row Button — only for a row not yet saved as a SaleItem;
-                            an existing line is removed via the dedicated Cancel Item flow instead. */}
-                        {!row.id && (
-                          <div className="sm:pt-4">
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveItemRow(index)}
-                              className="rounded p-1 text-slate-400 hover:text-rose-600 transition"
-                              title="Remove Row"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                        )}
+                        {/* Remove — a saved line is removed on Save (stock released, courier row
+                            cancelled, total reduced); a dispatched line can't be removed. */}
+                        <div className="sm:pt-4">
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveItemRow(index)}
+                            disabled={!!row.isDispatched}
+                            className="rounded p-1 text-slate-400 hover:text-rose-600 transition disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-slate-400"
+                            title={row.isDispatched ? "Dispatched. Use Return or Exchange." : row.id ? "Remove this product from the sale (applied when you save)" : "Remove Row"}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
 
                       {/* Notes — Quick Add Product lines only */}
