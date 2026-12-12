@@ -340,7 +340,9 @@ const getSummary = async (params) => {
 
   return {
     range,
-    accounts: rows,
+    // Only active accounts get a row. An inactive account's money still counts in `total` (like
+    // orphan lines above), so the grand total keeps matching Income.
+    accounts: rows.filter((r) => r.isActive),
     unassigned: unassigned.entries > 0 ? unassigned : null,
     total,
     // Income / expenses still waiting for Admin approval in the range — not counted above.

@@ -15,7 +15,7 @@ export const bankAccountSchema = z.object({
   notes: z.string().max(1000, "Notes must be under 1000 characters").optional(),
   // Bank Statement opening balance — may be negative (e.g. an overdraft).
   openingBalance: z
-    .union([z.string().regex(/^-?d+(.d{1,2})?$/, "Enter a valid amount (up to 2 decimals)"), z.literal("")])
+    .union([z.string().regex(/^-?\d+(\.\d{1,2})?$/, "Enter a valid amount (up to 2 decimals)"), z.literal("")])
     .optional(),
   openingBalanceDate: z.string().optional(),
 });
