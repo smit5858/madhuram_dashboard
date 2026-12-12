@@ -1854,10 +1854,15 @@ const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, not
     }
     // Price/notes stay editable; the quantity of a dispatched line is fixed (the product of an
     // existing line can't change at all — this endpoint takes no productId).
-    if (quantity !== undefined && parseInt(quantity) !== item.quantity) {
+    // Only a real change touches stock and the courier row: re-sending the same quantity must not
+    // reset an Out for Delivery courier back to Pending.
+    const quantityChanged = quantity !== undefined && parseInt(quantity) !== item.quantity;
+    if (quantityChanged) {
       await assertLineNotDispatched(item, { transaction: t });
     }
 
+    // Line value before this edit (price and/or quantity) — the sale total moves by the difference.
+    const oldValue = lineValue(item);
     if (sellingPrice !== undefined) {
       item.sellingPrice = parseFloat(sellingPrice) || 0;
     }
@@ -1865,10 +1870,9 @@ const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, not
       item.notes = notes ? String(notes).trim() : null;
     }
 
-    const oldValue = lineValue(item);
     let newlyAllocated = 0;
     let releasedStock = false;
-    if (quantity !== undefined) {
+    if (quantityChanged) {
       const newQuantity = parseInt(quantity);
       if (!newQuantity || newQuantity < 1) {
         const err = new Error("quantity must be at least 1");
@@ -1919,7 +1923,7 @@ const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, not
     await item.save({ transaction: t });
     await inventoryService.refreshSerialReview([item.id], { transaction: t });
 
-    if (quantity !== undefined) {
+    if (quantityChanged) {
       const courier = await Courier.findOne({ where: { saleItemId: item.id, status: { [Op.ne]: "CANCELLED" } }, transaction: t });
       if (courier) {
         courier.quantity = item.quantity;
