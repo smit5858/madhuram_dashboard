@@ -61,6 +61,29 @@ const User = sequelize.define(
           type: DataTypes.DATE,
           allowNull: true,
         },
+        // Account → Personal lock (see controllers/personal.controller.js). Separate from the
+        // login password; bcrypt hash, null until the user sets one on first visit.
+        personalPasswordHash: {
+          type: DataTypes.STRING,
+          allowNull: true,
+        },
+        // Wrong-password counter; 5 in a row locks Personal until personalLockedUntil.
+        personalFailedAttempts: {
+          type: DataTypes.INTEGER,
+          allowNull: false,
+          defaultValue: 0,
+        },
+        personalLockedUntil: {
+          type: DataTypes.DATE,
+          allowNull: true,
+        },
+        // Embedded in every personal unlock token; bumped on Lock, logout and password
+        // change/reset so every token issued before is rejected (middlewares/requirePersonalUnlock.js).
+        personalTokenVersion: {
+          type: DataTypes.INTEGER,
+          allowNull: false,
+          defaultValue: 0,
+        },
     },
     {
         tableName: "users",

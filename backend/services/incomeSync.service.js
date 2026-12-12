@@ -85,7 +85,7 @@ const createIncomeForSale = async (sale, { transaction, userId }) => {
  * Returns the entryDate that needs recalculating (or null if nothing changed).
  */
 const syncIncomeForSaleUpdate = async (sale, { transaction }) => {
-  const existing = await AccountEntry.findOne({
+  const existing = await AccountEntry.unscoped().findOne({
     where: { referenceType: "sale", referenceId: sale.id },
     transaction,
   });
@@ -118,7 +118,7 @@ const syncIncomeForSaleUpdate = async (sale, { transaction }) => {
  * Returns the removed entry's date (for recalculation) or null if there was nothing linked.
  */
 const removeIncomeForSale = async (saleId, { transaction }) => {
-  const existing = await AccountEntry.findOne({
+  const existing = await AccountEntry.unscoped().findOne({
     where: { referenceType: "sale", referenceId: saleId },
     transaction,
   });
@@ -167,7 +167,7 @@ const createIncomeForLedgerPayment = async (
  * Returns the entryDate to recalculate, or null if there was nothing linked.
  */
 const syncIncomeForLedgerEntryUpdate = async (ledgerEntry, { transaction }) => {
-  const existing = await AccountEntry.findOne({
+  const existing = await AccountEntry.unscoped().findOne({
     where: { referenceType: "customerLedgerEntry", referenceId: ledgerEntry.id },
     transaction,
   });
@@ -186,7 +186,7 @@ const syncIncomeForLedgerEntryUpdate = async (ledgerEntry, { transaction }) => {
  * entry's date (for recalculation) or null if there was nothing linked.
  */
 const removeIncomeForLedgerEntry = async (ledgerEntryId, { transaction }) => {
-  const existing = await AccountEntry.findOne({
+  const existing = await AccountEntry.unscoped().findOne({
     where: { referenceType: "customerLedgerEntry", referenceId: ledgerEntryId },
     transaction,
   });
@@ -270,7 +270,7 @@ const createIncomeForCourier = async (courier, { transaction, userId }) => {
  * existing row in place. Returns the entryDate to recalculate, or null if nothing changed.
  */
 const syncIncomeForCourierUpdate = async (courier, { transaction }) => {
-  const existing = await AccountEntry.findOne({
+  const existing = await AccountEntry.unscoped().findOne({
     where: { referenceType: "courier", referenceId: courier.id, entryType: "INCOME" },
     transaction,
   });
@@ -302,7 +302,7 @@ const syncIncomeForCourierUpdate = async (courier, { transaction }) => {
  * entry's date (for recalculation) or null if there was nothing linked.
  */
 const removeIncomeForCourier = async (courierId, { transaction }) => {
-  const existing = await AccountEntry.findOne({
+  const existing = await AccountEntry.unscoped().findOne({
     where: { referenceType: "courier", referenceId: courierId, entryType: "INCOME" },
     transaction,
   });

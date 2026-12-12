@@ -6,6 +6,7 @@ const { recalculateDay } = require("../services/dailyBalance.service");
 const { notify } = require("../services/notification.service");
 const { canViewAllRecords } = require("../helper/permissionScope");
 const { exportAccountEntries, EXPENSE_EXPORT_COLUMNS } = require("../services/accountExport.service");
+const { moveBlockReason, rejectIfPersonal } = require("../helper/personalScope");
 
 const errorResponse = (res, err) => res.status(err.statusCode || 500).json({ success: false, message: err.message });
 
@@ -37,6 +38,8 @@ const serializeExpense = (row) => ({
   // <payment id> } for an Expense auto-created from a Pending Bill payment.
   referenceType: row.referenceType,
   referenceId: row.referenceId,
+  // Why this row can't move to Personal (null = it can) — drives the row action's tooltip.
+  personalMoveBlockedReason: moveBlockReason(row),
   creator: row.creator || null,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
@@ -280,7 +283,10 @@ exports.updateExpense = async (req, res) => {
     const entry = await AccountEntry.findOne({
       where: { id: req.params.id, entryType: "EXPENSE", category: { [Op.ne]: "Pending Bill" } },
     });
-    if (!entry) return res.status(404).json({ success: false, message: "Expense not found" });
+    if (!entry) {
+      if (await rejectIfPersonal(res, req.params.id, "EXPENSE")) return;
+      return res.status(404).json({ success: false, message: "Expense not found" });
+    }
 
     const { customerId, name, mobile, product, amount, entryDate, paymentMethod, bankAccountId, description, status } = req.body;
 
@@ -325,7 +331,10 @@ exports.deleteExpense = async (req, res) => {
     const entry = await AccountEntry.findOne({
       where: { id: req.params.id, entryType: "EXPENSE", category: { [Op.ne]: "Pending Bill" } },
     });
-    if (!entry) return res.status(404).json({ success: false, message: "Expense not found" });
+    if (!entry) {
+      if (await rejectIfPersonal(res, req.params.id, "EXPENSE")) return;
+      return res.status(404).json({ success: false, message: "Expense not found" });
+    }
 
     const wasApproved = entry.status === "APPROVED";
     const { entryDate } = entry;
@@ -365,7 +374,10 @@ exports.approveExpense = async (req, res) => {
       return { entry: row, alreadyApproved: false };
     });
 
-    if (!entry) return res.status(404).json({ success: false, message: "Expense not found" });
+    if (!entry) {
+      if (await rejectIfPersonal(res, req.params.id, "EXPENSE")) return;
+      return res.status(404).json({ success: false, message: "Expense not found" });
+    }
     if (alreadyApproved) {
       return res.status(200).json({ success: true, message: "Expense is already approved", data: serializeExpense(entry) });
     }
@@ -417,7 +429,10 @@ exports.rejectExpense = async (req, res) => {
       return { entry: row, alreadyRejected: false, wasApproved: wasApprovedBefore };
     });
 
-    if (!entry) return res.status(404).json({ success: false, message: "Expense not found" });
+    if (!entry) {
+      if (await rejectIfPersonal(res, req.params.id, "EXPENSE")) return;
+      return res.status(404).json({ success: false, message: "Expense not found" });
+    }
     if (alreadyRejected) {
       return res.status(200).json({ success: true, message: "Expense is already rejected", data: serializeExpense(entry) });
     }

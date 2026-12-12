@@ -111,7 +111,7 @@ const recalculateAccount = async (accountKey, { transaction, actingUserId } = {}
     await bill.save({ transaction });
 
     if (noLongerApproved) {
-      const removed = await AccountEntry.destroy({
+      const removed = await AccountEntry.unscoped().destroy({
         where: { referenceType: "pendingBill", referenceId: bill.id, category: LEGACY_ENTRY_CATEGORY },
         transaction,
       });
@@ -157,7 +157,7 @@ const recalculateStatus = async (pendingBillId, { transaction, actingUserId } = 
 // Idempotent: (referenceType, referenceId) is uniquely indexed on account_entries, and an existing
 // linked entry is returned as-is, so a payment can never produce two Expenses.
 const createExpenseForPayment = async (payment, { accountName, fallbackUserId }, { transaction }) => {
-  const existing = await AccountEntry.findOne({
+  const existing = await AccountEntry.unscoped().findOne({
     where: { referenceType: PAYMENT_REFERENCE_TYPE, referenceId: payment.id },
     transaction,
   });
@@ -194,9 +194,9 @@ const createExpenseForPayment = async (payment, { accountName, fallbackUserId },
 const removeExpensesForPayments = async (paymentIds, { transaction }) => {
   if (paymentIds.length === 0) return [];
   const where = { referenceType: PAYMENT_REFERENCE_TYPE, referenceId: { [Op.in]: paymentIds } };
-  const entries = await AccountEntry.findAll({ where, transaction });
+  const entries = await AccountEntry.unscoped().findAll({ where, transaction });
   const dates = entries.filter((e) => e.status === "APPROVED").map((e) => e.entryDate);
-  await AccountEntry.destroy({ where, transaction });
+  await AccountEntry.unscoped().destroy({ where, transaction });
   return dates;
 };
 

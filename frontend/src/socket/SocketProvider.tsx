@@ -15,6 +15,7 @@ import { io, type Socket } from "socket.io-client";
 import toast from "react-hot-toast";
 import type { RootState } from "@/store/store";
 import { logout } from "@/store/slices/authSlice";
+import { clearPersonalUnlock } from "@/shared/personal/personalUnlockStore";
 import notificationService from "@/services/notification.service";
 import { createInvalidator, describeForToast } from "./eventHandlers";
 import {
@@ -144,6 +145,7 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
       disposed = true;
       socket.disconnect();
       queryClient.clear();
+      clearPersonalUnlock();
       dispatch(logout());
       toast.error("Your session has ended. Please log in again.");
       if (window.location.pathname !== "/") window.location.assign("/");

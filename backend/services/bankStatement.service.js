@@ -3,6 +3,7 @@ const sequelize = require("../config/db");
 const { BankAccount } = require("../models");
 const { businessDateSql, getTodayIST } = require("../helper/businessDate");
 const logger = require("../helper/logger");
+const { BUSINESS_ENTRY_SQL, PERSONAL_ENTRY_SQL } = require("../helper/personalScope");
 
 /**
  * Bank Statement: a read-only view of APPROVED Income (money in) and APPROVED Expenses (money
@@ -24,6 +25,13 @@ const logger = require("../helper/logger");
  *  E. Customer-Ledger-synced rows: the unsplit remainder (Cash payments, legacy UPI/Card).
  *  F. Expense rows: one line each, as a NEGATIVE amount. Account: its bank if set, else Cash
  *     when paymentMethod = 'Cash', else Unassigned.
+ *
+ * Personal entries (Account → Personal, isPersonal = 1) stay in: the money really moved through
+ * that bank/cash drawer, so balances must keep matching the real bank. They are always manual
+ * entries, so they only ever come through branches A and F, where every detail (party,
+ * category, method, notes, entry id/link) is blanked in SQL — the line shows only date, amount,
+ * direction and account, labelled "Personal". Blanking in SQL (not in JS) also keeps them out of
+ * search matches and exports.
  *
  * Every line carries entryType ('INCOME' / 'EXPENSE') and a signed amount, so any SUM over
  * lines is a net balance (money in − money out).
@@ -54,6 +62,9 @@ const addDays = (dateStr, days) => {
 // 18:00 IST on `dateStr` as a UTC DATETIME string, i.e. where one business day ends.
 const businessCutoffUtc = (dateStr) => `${dateStr} 12:30:00`;
 
+// A branch A/F column that must not reveal anything about a personal entry.
+const hideIfPersonal = (expr) => `CASE WHEN ${PERSONAL_ENTRY_SQL} THEN NULL ELSE ${expr} END`;
+
 const accountKeySql = (bankColumn, methodColumn) =>
   `CASE WHEN ${bankColumn} IS NOT NULL THEN CAST(${bankColumn} AS CHAR) WHEN ${methodColumn} = 'Cash' THEN 'cash' ELSE 'unassigned' END`;
 
@@ -83,11 +94,15 @@ const buildLinesSql = ({ from, to }) => {
   const sql = `
     SELECT 'A' AS branch, 'INCOME' AS entryType, a.id AS lineId, a.entryDate AS date, a.createdAt AS ts,
       ${accountKeySql("a.bankAccountId", "a.paymentMethod")} AS accountKey,
-      a.amount AS amount, a.id AS incomeId,
-      CASE WHEN a.referenceType IN ('sale', 'customerLedgerEntry') THEN a.referenceType ELSE 'income' END AS sourceType,
-      CASE WHEN a.referenceType IN ('sale', 'customerLedgerEntry') THEN a.referenceId ELSE a.id END AS sourceId,
-      a.customerId, a.customerName, a.customerPhone, NULL AS reference, a.paymentMethod AS method,
-      a.category, a.productName, a.description AS notes
+      a.amount AS amount, ${hideIfPersonal("a.id")} AS incomeId,
+      CASE WHEN ${PERSONAL_ENTRY_SQL} THEN 'personal'
+        WHEN a.referenceType IN ('sale', 'customerLedgerEntry') THEN a.referenceType ELSE 'income' END AS sourceType,
+      CASE WHEN ${PERSONAL_ENTRY_SQL} THEN NULL
+        WHEN a.referenceType IN ('sale', 'customerLedgerEntry') THEN a.referenceId ELSE a.id END AS sourceId,
+      ${hideIfPersonal("a.customerId")} AS customerId, ${hideIfPersonal("a.customerName")} AS customerName,
+      ${hideIfPersonal("a.customerPhone")} AS customerPhone, NULL AS reference, ${hideIfPersonal("a.paymentMethod")} AS method,
+      CASE WHEN ${PERSONAL_ENTRY_SQL} THEN 'Personal' ELSE a.category END AS category,
+      ${hideIfPersonal("a.productName")} AS productName, ${hideIfPersonal("a.description")} AS notes
     FROM account_entries a
     WHERE ${APPROVED_INCOME} AND ${entryDateCond}
       AND (a.bankAccountId IS NOT NULL OR a.referenceType IS NULL OR a.referenceType NOT IN ('sale', 'customerLedgerEntry'))
@@ -137,9 +152,11 @@ const buildLinesSql = ({ from, to }) => {
     UNION ALL
     SELECT 'F', 'EXPENSE', a.id, a.entryDate, a.createdAt,
       ${accountKeySql("a.bankAccountId", "a.paymentMethod")},
-      -a.amount, a.id, 'expense', a.id,
-      a.customerId, a.customerName, a.customerPhone, NULL, a.paymentMethod,
-      a.category, a.productName, a.description
+      -a.amount, ${hideIfPersonal("a.id")}, CASE WHEN ${PERSONAL_ENTRY_SQL} THEN 'personal' ELSE 'expense' END, ${hideIfPersonal("a.id")},
+      ${hideIfPersonal("a.customerId")}, ${hideIfPersonal("a.customerName")}, ${hideIfPersonal("a.customerPhone")}, NULL,
+      ${hideIfPersonal("a.paymentMethod")},
+      CASE WHEN ${PERSONAL_ENTRY_SQL} THEN 'Personal' ELSE a.category END, ${hideIfPersonal("a.productName")},
+      ${hideIfPersonal("a.description")}
     FROM account_entries a
     WHERE ${APPROVED_EXPENSE} AND ${entryDateCond}`;
 
@@ -200,7 +217,9 @@ const getOpeningBalances = async (from, { banks, cash }) => {
 };
 
 /**
- * Dev-only check that the statement's grand total matches the Income total. Sale instalments
+ * Dev-only check that the statement's grand total matches the Income total. Both sides include
+ * personal income on purpose (the statement keeps it so bank balances stay real; this raw SQL
+ * doesn't apply the business filter), so they still reconcile. Sale instalments
  * are dated by payment date here but by sale date in Income, so a date range can legitimately
  * differ. Over all time the two must match exactly, and a mismatch there is a real bug.
  */
@@ -261,7 +280,7 @@ const getSummary = async (params) => {
          COALESCE(SUM(a.entryType = 'EXPENSE'), 0) AS expenseEntries,
          COALESCE(SUM(CASE WHEN a.entryType = 'EXPENSE' THEN a.amount END), 0) AS expenseTotal
        FROM account_entries a
-       WHERE a.status = 'PENDING' AND a.entryDate BETWEEN :from AND :to`,
+       WHERE a.status = 'PENDING' AND ${BUSINESS_ENTRY_SQL} AND a.entryDate BETWEEN :from AND :to`,
       range
     ),
   ]);
@@ -430,6 +449,8 @@ const getStatement = async (accountId, params, { paginate = true } = {}) => {
       incomeId: r.incomeId,
       sourceType: r.sourceType,
       sourceId: r.sourceId,
+      // Account → Personal line: amount/date/account only, every detail above is null.
+      isPersonal: r.sourceType === "personal",
       customerId: r.customerId,
       customerName: r.customerName,
       customerPhone: r.customerPhone,

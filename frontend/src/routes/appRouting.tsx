@@ -24,6 +24,7 @@ const Debited = lazy(() => import('../pages/account/Debited'));
 const BankAccounts = lazy(() => import('../pages/account/BankAccounts'));
 const BankStatement = lazy(() => import('../pages/account/BankStatement'));
 const BankStatementAccount = lazy(() => import('../pages/account/BankStatementAccount'));
+const Personal = lazy(() => import('../pages/account/Personal'));
 const RouteSetting = lazy(() => import('../pages/settings/RouteSetting'));
 const RoleManagement = lazy(() => import('../pages/settings/RoleManagement'));
 const Leads = lazy(() => import('../pages/leads/Leads'));
@@ -285,6 +286,20 @@ const routesConfig = [
               <Suspense fallback={<LoadingFallback />}>
                 <MainLayout>
                   <BankStatementAccount />
+                </MainLayout>
+              </Suspense>
+            </PermissionGuard>
+          </AuthGuard>
+        )
+      },
+      {
+        path: Routing.AccountPersonal,
+        element: (
+          <AuthGuard>
+            <PermissionGuard requiredPath="/account/personal">
+              <Suspense fallback={<LoadingFallback />}>
+                <MainLayout>
+                  <Personal />
                 </MainLayout>
               </Suspense>
             </PermissionGuard>

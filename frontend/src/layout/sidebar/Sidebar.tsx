@@ -3,6 +3,8 @@ import { useSelector, useDispatch } from "react-redux";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { RootState } from "../../store/store";
 import { logout } from "../../store/slices/authSlice";
+import personalService from "@/services/personal.service";
+import { clearPersonalUnlock, getPersonalUnlockToken } from "@/shared/personal/personalUnlockStore";
 import LOGO from "@/assets/logo.png";
 import { ALL_SIDEBAR_ITEMS, type SidebarItem } from "./sidebar-data";
 import useNotifications from "@/hook/useNotifications";
@@ -162,7 +164,7 @@ const Sidebar = () => {
     const location = useLocation();
     const dispatch = useDispatch();
 
-    const { allowedRoutes, permissions, name, role } = useSelector(
+    const { allowedRoutes, permissions, name, role, token } = useSelector(
         (state: RootState) => state.auth
     );
     // Only one parent group can be expanded at a time. Defaults to whichever
@@ -243,6 +245,12 @@ const Sidebar = () => {
         .filter((item): item is SidebarItem => item !== null);
 
     const handleLogout = () => {
+        // Revoke Personal unlock tokens on the server. The auth header is passed explicitly because
+        // the session is cleared below, before the request interceptor would read it.
+        if (token && getPersonalUnlockToken()) {
+            personalService.lock({ headers: { Authorization: `Bearer ${token}` } }).catch(() => undefined);
+        }
+        clearPersonalUnlock();
         dispatch(logout());
         navigate("/");
     };

@@ -74,6 +74,7 @@ export const ALL_SIDEBAR_ITEMS: SidebarItem[] = [
             { path: "/account/debited", name: "Debited" },
             { path: "/account/bank-accounts", name: "Manage Bank Account Details" },
             { path: "/account/bank-statement", name: "Bank Statement" },
+            { path: "/account/personal", name: "Personal" },
         ],
     },
     {

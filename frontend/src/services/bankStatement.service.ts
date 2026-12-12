@@ -41,20 +41,22 @@ export interface BankStatementSummary {
 }
 
 /** Where a statement line came from — drives the "fix it here" link. */
-export type StatementSourceType = "sale" | "customerLedgerEntry" | "income" | "expense";
+export type StatementSourceType = "sale" | "customerLedgerEntry" | "income" | "expense" | "personal";
 
 export interface BankStatementRow {
   lineId: string;
   entryType: "INCOME" | "EXPENSE";
   date: string;
   /** INC-00076 / EXP-00012 style number of the Income or Expense entry this line belongs to. */
-  receiptNo: string;
+  receiptNo: string | null;
   /** Transaction / ledger reference, if one was recorded. */
   reference: string | null;
   /** The Income entry's id, or the Expense entry's id for an expense line. */
-  incomeId: number;
+  incomeId: number | null;
   sourceType: StatementSourceType;
-  sourceId: number;
+  sourceId: number | null;
+  /** A Personal entry: shown amount-only (date, in/out), no party, details or link. */
+  isPersonal?: boolean;
   customerId: number | null;
   customerName: string | null;
   customerPhone: string | null;

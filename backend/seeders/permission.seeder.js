@@ -52,7 +52,10 @@ const runSeeder = async () => {
     const accountDebitedRoute = await Route.create({ name: "Debited", path: "/account/debited", module: "Account" });
     const accountBankAccountsRoute = await Route.create({ name: "Bank Accounts", path: "/account/bank-accounts", module: "Account" });
     const accountBankStatementRoute = await Route.create({ name: "Bank Statement", path: "/account/bank-statement", module: "Account" });
-    console.log("✔ Routes created: Dashboard, Couriers, Customers, Products, Users, Sells, Account, Account/Income, Account/Expense, Account/Debited, Account/Bank Accounts, Account/Bank Statement");
+    // Admin-only by default (no UserPermission rows): view = canRead, move = canUpdate,
+    // export = canRead + Personal unlocked.
+    const accountPersonalRoute = await Route.create({ name: "Personal", path: "/account/personal", module: "Account" });
+    console.log("✔ Routes created: Dashboard, Couriers, Customers, Products, Users, Sells, Account, Account/Income, Account/Expense, Account/Debited, Account/Bank Accounts, Account/Bank Statement, Account/Personal");
 
     // Access is granted per-user only (Settings → Route Setting), not per-role — Admin always
     // has full access via the hard-coded bypass in authorize.js, so there is nothing to seed

@@ -29,6 +29,7 @@ export const EVENT_INVALIDATIONS: Record<DataEvent, readonly QueryGroup[]> = {
   "settings:changed": ["settings"],
   "afterServices:changed": ["afterServices"],
   "complaints:changed": ["complaints"],
+  "personal:changed": ["personal"],
 };
 
 /** Bulk operations fire many events at once — collect them and refetch once per window. */

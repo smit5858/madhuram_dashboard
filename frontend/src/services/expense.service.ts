@@ -24,6 +24,8 @@ export interface ExpenseEntryData {
     bankAccount?: { id: number; bankName: string; accountHolderName: string; accountNumber: string } | null;
     description?: string | null;
     status?: ExpenseStatus;
+    /** Why this entry can't move to Account → Personal (null = it can). */
+    personalMoveBlockedReason?: string | null;
     creator?: { id: number; name: string } | null;
     createdAt?: string;
     updatedAt?: string;

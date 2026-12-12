@@ -1074,7 +1074,7 @@ const getCancelPreview = async ({ saleId }) => {
   }
 
   const courierCount = await Courier.count({ where: { saleId: sale.id } });
-  const saleIncome = await AccountEntry.findAll({ where: { referenceType: "sale", referenceId: sale.id }, attributes: ["amount"] });
+  const saleIncome = await AccountEntry.unscoped().findAll({ where: { referenceType: "sale", referenceId: sale.id }, attributes: ["amount"] });
   const saleDebit = await CustomerLedgerEntry.findOne({ where: { saleId: sale.id, type: "SALE" }, attributes: ["amount"] });
   const paidAmount = await getNetPaidAmount(sale);
 
@@ -1338,7 +1338,7 @@ const cancelOrder = async ({ saleId, userId, reason, restock, ipAddress }) => {
 
     // ---- Accounts (snapshot first, then remove) -----------------------------------------------
     const courierIds = couriers.map((c) => c.id);
-    const incomeEntries = await AccountEntry.findAll({
+    const incomeEntries = await AccountEntry.unscoped().findAll({
       where: {
         [Op.or]: [
           { referenceType: "sale", referenceId: sale.id },

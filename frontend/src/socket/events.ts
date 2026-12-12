@@ -23,6 +23,7 @@ export const DATA_EVENTS = [
   "settings:changed",
   "afterServices:changed",
   "complaints:changed",
+  "personal:changed",
 ] as const;
 
 export type DataEvent = (typeof DATA_EVENTS)[number];

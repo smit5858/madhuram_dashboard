@@ -34,6 +34,8 @@ const MODULE_ROUTES = {
   settings: ["/settings/platforms", "/setting/route-setting", "/setting/role-management"],
   afterServices: ["/after-services"],
   complaints: ["/complaints"],
+  // Account → Personal page. Signals carry no entry data (see emitOnSuccess.js).
+  personal: ["/account/personal"],
 };
 
 const MODULES = Object.keys(MODULE_ROUTES);
@@ -58,6 +60,7 @@ const EVENT_MODULE = {
   "settings:changed": "settings",
   "afterServices:changed": "afterServices",
   "complaints:changed": "complaints",
+  "personal:changed": "personal",
 };
 
 const EVENTS = Object.freeze(

@@ -152,6 +152,8 @@ exports.logout = async (req, res) => {
         { tokenInvalidatedAt: new Date(), refreshToken: null },
         { where: { id: req.user.id } }
       );
+      // Logging out also locks Account → Personal: revokes every unlock token of this user.
+      await User.increment("personalTokenVersion", { by: 1, where: { id: req.user.id } });
       // Every session of this user was just invalidated — close their other open tabs/devices too.
       forceLogout(req.user.id, "logged_out");
     }

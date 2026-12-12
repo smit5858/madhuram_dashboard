@@ -8,6 +8,18 @@ const logger = require("./helper/logger");
 const auth = require("./routes/auth.routes");
 
 const sequelize = require("./config/db");
+
+// Checked after config/db.js, which loads backend/.env.
+// Account → Personal unlock tokens are signed with their own secret and must never fall back to
+// JWT_SECRET (helper/token.js#generatePersonalUnlockToken) — refuse to start without it.
+if (!process.env.PERSONAL_UNLOCK_SECRET || !process.env.PERSONAL_UNLOCK_SECRET.trim()) {
+  console.error("✘ PERSONAL_UNLOCK_SECRET is not set. Add a long random value to .env (see .env.example) and restart.");
+  process.exit(1);
+}
+if (process.env.PERSONAL_UNLOCK_SECRET === process.env.JWT_SECRET) {
+  console.error("✘ PERSONAL_UNLOCK_SECRET must be different from JWT_SECRET.");
+  process.exit(1);
+}
 const { init: initSocket } = require("./socket");
 
 const app = express();
@@ -49,6 +61,7 @@ const projects = require("./routes/project.routes");
 const tasks = require("./routes/task.routes");
 const afterServices = require("./routes/afterService.routes");
 const complaints = require("./routes/complaint.routes");
+const personal = require("./routes/personal.routes");
 const publicRoutes = require("./routes/public.routes");
 
 app.get("/", (req, res) => res.send("API running"));
@@ -80,6 +93,7 @@ app.use("/projects", projects);
 app.use("/tasks", tasks);
 app.use("/after-services", afterServices);
 app.use("/complaints", complaints);
+app.use("/personal", personal);
 // No login: customer-facing public product pages (only published products).
 app.use("/public", publicRoutes);
 
@@ -156,6 +170,10 @@ const ensureAllRoutesAndPermissions = async () => {
       // Read-only, combined per-account view of Income. Export is gated by the same read flag,
       // like every other module's /export endpoint (see income.routes.js).
       { name: "Bank Statement", path: "/account/bank-statement", module: "Account" },
+      // Personal Income/Expense, behind its own password (personal.routes.js). view = canRead,
+      // move = canUpdate, export = canRead + unlocked. Admin-only by default: Admin bypasses
+      // authorize.js and no UserPermission row is granted to anyone else.
+      { name: "Personal", path: "/account/personal", module: "Account" },
       { name: "Route Setting", path: "/setting/route-setting", module: "Setting" },
       { name: "Role Management", path: "/setting/role-management", module: "Setting" },
       { name: "Leads", path: "/leads" },

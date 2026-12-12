@@ -13,7 +13,17 @@ const normalizeOptionalPhone = (phone) => {
   if (!digits) return null;
   return PHONE_REGEX.test(digits) ? digits : undefined;
 };
-const SAFE_ATTRIBUTES = { exclude: ["password", "refreshToken", "tokenInvalidatedAt"] };
+const SAFE_ATTRIBUTES = {
+  exclude: [
+    "password",
+    "refreshToken",
+    "tokenInvalidatedAt",
+    "personalPasswordHash",
+    "personalFailedAttempts",
+    "personalLockedUntil",
+    "personalTokenVersion",
+  ],
+};
 
 // GET /users
 exports.getUsers = async (req, res) => {

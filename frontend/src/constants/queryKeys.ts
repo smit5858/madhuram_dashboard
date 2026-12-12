@@ -59,6 +59,7 @@ export const QUERY_KEY_GROUPS = {
   users: ["users", "user-roles", "roles", "role-assign-users", "route-setting-users", "route-setting-permissions"],
   settings: ["platforms", "platforms-picker", "roles", "user-roles", "route-setting-permissions"],
   afterServices: ["after-services", "after-service"],
+  personal: ["personal-status", "personal-entries", "personal-summary", "personal-audit"],
   complaints: ["complaints", "complaint-stats", "complaint-detail", "complaint-assignees", "complaint-customer-lookup", "complaint-product-lookup"],
 } as const;
 

@@ -9,6 +9,7 @@ const { checkPassword } = require("../helper/common");
 const { recalculateDay, getPreviousClosing } = require("../services/dailyBalance.service");
 const { exportAccountEntries, INCOME_EXPORT_COLUMNS } = require("../services/accountExport.service");
 const { computeOrderTotal } = require("../services/order.service");
+const { moveBlockReason, rejectIfPersonal } = require("../helper/personalScope");
 
 const errorResponse = (res, err) => res.status(err.statusCode || 500).json({ success: false, message: err.message });
 
@@ -319,6 +320,7 @@ exports.getIncomeEntries = async (req, res) => {
     await attachBankPayments(rows);
     await attachPaymentSummary(rows);
     await attachHasDebitedAccount(rows);
+    for (const r of rows) r.dataValues.personalMoveBlockedReason = moveBlockReason(r);
 
     return res.status(200).json({
       success: true,
@@ -505,7 +507,10 @@ exports.updateIncomeEntry = async (req, res) => {
     if (validationError) return res.status(400).json({ success: false, message: validationError });
 
     const entry = await AccountEntry.findOne({ where: { id: req.params.id, entryType: "INCOME" } });
-    if (!entry) return res.status(404).json({ success: false, message: "Income record not found" });
+    if (!entry) {
+      if (await rejectIfPersonal(res, req.params.id, "INCOME")) return;
+      return res.status(404).json({ success: false, message: "Income record not found" });
+    }
 
     const {
       customerId, customerName, customerPhone, productName, serialNumber,
@@ -545,7 +550,10 @@ exports.updateIncomeEntry = async (req, res) => {
 exports.deleteIncomeEntry = async (req, res) => {
   try {
     const entry = await AccountEntry.findOne({ where: { id: req.params.id, entryType: "INCOME" } });
-    if (!entry) return res.status(404).json({ success: false, message: "Income record not found" });
+    if (!entry) {
+      if (await rejectIfPersonal(res, req.params.id, "INCOME")) return;
+      return res.status(404).json({ success: false, message: "Income record not found" });
+    }
 
     const { entryDate } = entry;
     await entry.destroy();
@@ -585,7 +593,12 @@ exports.updateBalance = async (req, res) => {
     const existing = await DailyAccountBalance.findOne({ where: { date: targetDate } });
     const currentTotalIn = existing ? parseFloat(existing.totalIn) : 0;
     const currentTotalOut = existing ? parseFloat(existing.totalOut) : 0;
-    const currentClosing = opening + currentTotalIn - currentTotalOut;
+    // Personal entries are real money in the bank/cash drawer too, so the closing being corrected
+    // includes them (same formula as dailyBalance.service.js#recalculateOne). The adjustment row
+    // itself is a business entry (Balance Adjustment).
+    const currentPersonalIn = existing ? parseFloat(existing.personalIn) || 0 : 0;
+    const currentPersonalOut = existing ? parseFloat(existing.personalOut) || 0 : 0;
+    const currentClosing = opening + currentTotalIn - currentTotalOut + currentPersonalIn - currentPersonalOut;
 
     const requestedClosing = parseFloat(closingBalance);
     const diff = Math.round((requestedClosing - currentClosing) * 100) / 100;
@@ -635,7 +648,10 @@ exports.approveIncome = async (req, res) => {
       return { entry: row, alreadyApproved: false };
     });
 
-    if (!entry) return res.status(404).json({ success: false, message: "Income record not found" });
+    if (!entry) {
+      if (await rejectIfPersonal(res, req.params.id, "INCOME")) return;
+      return res.status(404).json({ success: false, message: "Income record not found" });
+    }
     if (alreadyApproved) {
       return res.status(200).json({ success: true, message: "Selling entry is already approved", data: entry });
     }

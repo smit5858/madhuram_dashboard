@@ -20,26 +20,41 @@ const getPreviousClosing = async (date, { transaction } = {}) => {
   return previous ? toAmount(previous.closingBalance) : 0;
 };
 
+// Recomputes one day from account_entries. Returns true when the day's closingBalance changed
+// (or the row was just created) — the only value the next day depends on, so recalculateDay
+// cascades forward only then. Moving an entry to/from Personal shifts its amount between
+// totalIn/Out and personalIn/Out on the same day, leaving closingBalance unchanged, so it never
+// cascades.
 const recalculateOne = async (date, transaction) => {
-  const sums = await AccountEntry.findAll({
+  // unscoped(): personal entries are excluded from AccountEntry's defaultScope, but they're real
+  // money through the bank/cash drawer, so they're summed here into personalIn/personalOut.
+  const sums = await AccountEntry.unscoped().findAll({
     // Only APPROVED rows count — a PENDING Expense must not affect the balance until an Admin
     // approves it (see accountEntry.model.js#status).
     where: { entryDate: date, status: "APPROVED" },
-    attributes: ["entryType", [sequelize.fn("SUM", sequelize.col("amount")), "total"]],
-    group: ["entryType"],
+    attributes: ["entryType", "isPersonal", [sequelize.fn("SUM", sequelize.col("amount")), "total"]],
+    group: ["entryType", "isPersonal"],
     raw: true,
     transaction,
   });
 
   let totalIn = 0;
   let totalOut = 0;
+  let personalIn = 0;
+  let personalOut = 0;
   for (const row of sums) {
-    if (row.entryType === "INCOME") totalIn = toAmount(row.total);
-    else if (row.entryType === "EXPENSE") totalOut = toAmount(row.total);
+    const personal = Boolean(Number(row.isPersonal));
+    if (row.entryType === "INCOME") {
+      if (personal) personalIn = toAmount(row.total);
+      else totalIn = toAmount(row.total);
+    } else if (row.entryType === "EXPENSE") {
+      if (personal) personalOut = toAmount(row.total);
+      else totalOut = toAmount(row.total);
+    }
   }
 
   const opening = await getPreviousClosing(date, { transaction });
-  const closing = toAmount(opening + totalIn - totalOut);
+  const closing = toAmount(opening + totalIn - totalOut + personalIn - personalOut);
 
   const existing = await DailyAccountBalance.findOne({
     where: { date },
@@ -47,28 +62,33 @@ const recalculateOne = async (date, transaction) => {
     lock: transaction.LOCK.UPDATE,
   });
 
-  let changed = true;
-  if (existing) {
-    changed =
-      toAmount(existing.openingBalance) !== opening ||
-      toAmount(existing.totalIn) !== totalIn ||
-      toAmount(existing.totalOut) !== totalOut ||
-      toAmount(existing.closingBalance) !== closing;
-    if (changed) {
-      existing.openingBalance = opening;
-      existing.totalIn = totalIn;
-      existing.totalOut = totalOut;
-      existing.closingBalance = closing;
-      await existing.save({ transaction });
-    }
-  } else {
+  if (!existing) {
     await DailyAccountBalance.create(
-      { date, openingBalance: opening, totalIn, totalOut, closingBalance: closing },
+      { date, openingBalance: opening, totalIn, totalOut, personalIn, personalOut, closingBalance: closing },
       { transaction }
     );
+    return true;
   }
 
-  return changed;
+  const closingChanged = toAmount(existing.closingBalance) !== closing;
+  const rowChanged =
+    closingChanged ||
+    toAmount(existing.openingBalance) !== opening ||
+    toAmount(existing.totalIn) !== totalIn ||
+    toAmount(existing.totalOut) !== totalOut ||
+    toAmount(existing.personalIn) !== personalIn ||
+    toAmount(existing.personalOut) !== personalOut;
+  if (rowChanged) {
+    existing.openingBalance = opening;
+    existing.totalIn = totalIn;
+    existing.totalOut = totalOut;
+    existing.personalIn = personalIn;
+    existing.personalOut = personalOut;
+    existing.closingBalance = closing;
+    await existing.save({ transaction });
+  }
+
+  return closingChanged;
 };
 
 /**

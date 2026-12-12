@@ -11,6 +11,8 @@ interface BankStatementFilterBarProps {
   /** Omit to hide the search box (summary page). */
   search?: string;
   onSearchChange?: (search: string) => void;
+  /** Defaults to the Bank Statement wording. */
+  searchPlaceholder?: string;
   /** Right-hand actions, e.g. the export dropdown. */
   children?: React.ReactNode;
 }
@@ -54,7 +56,7 @@ const FilterSync = ({
 };
 
 /** Today / This Week / This Month / Custom range bar shared by the summary and statement pages. */
-const BankStatementFilterBar = ({ range, onRangeChange, search, onSearchChange, children }: BankStatementFilterBarProps) => {
+const BankStatementFilterBar = ({ range, onRangeChange, search, onSearchChange, searchPlaceholder, children }: BankStatementFilterBarProps) => {
   const formRef = useRef<FormikProps<BankStatementFilterValues>>(null);
   const showSearch = onSearchChange !== undefined;
 
@@ -86,7 +88,7 @@ const BankStatementFilterBar = ({ range, onRangeChange, search, onSearchChange, 
                   <Field
                     name="search"
                     type="text"
-                    placeholder="Search customer, phone, reference, receipt no..."
+                    placeholder={searchPlaceholder ?? "Search customer, phone, reference, receipt no..."}
                     className={`w-full py-2.5 pl-9 pr-3 ${INPUT_CLASS}`}
                   />
                 </div>

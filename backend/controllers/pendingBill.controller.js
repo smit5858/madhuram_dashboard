@@ -259,7 +259,7 @@ exports.getPendingBillAccount = async (req, res) => {
 
     // The Expense each payment created (see pendingBillService.createExpenseForPayment).
     const expenses = payments.length
-      ? await AccountEntry.findAll({
+      ? await AccountEntry.unscoped().findAll({
           where: { referenceType: "pendingBillPayment", referenceId: { [Op.in]: payments.map((p) => p.id) } },
           attributes: ["id", "referenceId", "status"],
           include: [{ model: User, as: "creator", attributes: ["id", "name"] }],
@@ -494,7 +494,7 @@ exports.updatePendingBill = async (req, res) => {
 
       if (bill.status === "APPROVED") {
         // A legacy payoff AccountEntry mirrors name/date too.
-        const entry = await AccountEntry.findOne({
+        const entry = await AccountEntry.unscoped().findOne({
           where: { referenceType: "pendingBill", referenceId: bill.id, category: pendingBillService.LEGACY_ENTRY_CATEGORY },
           transaction,
           lock: transaction.LOCK.UPDATE,
@@ -542,9 +542,9 @@ exports.deletePendingBill = async (req, res) => {
       const { bill } = await lockBillWithAccount(found.id, transaction);
 
       const legacyWhere = { referenceType: "pendingBill", referenceId: bill.id };
-      const legacyEntries = await AccountEntry.findAll({ where: legacyWhere, transaction });
+      const legacyEntries = await AccountEntry.unscoped().findAll({ where: legacyWhere, transaction });
       legacyEntries.filter((e) => e.status === "APPROVED").forEach((e) => datesToRecalc.add(e.entryDate));
-      await AccountEntry.destroy({ where: legacyWhere, transaction });
+      await AccountEntry.unscoped().destroy({ where: legacyWhere, transaction });
 
       const payments = await PendingBillPayment.findAll({ where: { pendingBillId: bill.id }, attributes: ["id"], transaction });
       (await pendingBillService.removeExpensesForPayments(payments.map((p) => p.id), { transaction })).forEach((d) => datesToRecalc.add(d));

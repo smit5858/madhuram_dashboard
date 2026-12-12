@@ -41,6 +41,7 @@ const SerialHistory = require("./serialHistory.model");
 const Complaint = require("./complaint.model");
 const ComplaintAssignee = require("./complaintAssignee.model");
 const ComplaintLog = require("./complaintLog.model");
+const PersonalAuditLog = require("./personalAuditLog.model");
 
 // Role associations
 Role.hasMany(User, { foreignKey: "roleId" });
@@ -143,6 +144,9 @@ Courier.hasOne(AccountEntry, { foreignKey: "courierId" });
 AccountEntry.belongsTo(Courier, { foreignKey: "courierId" });
 User.hasMany(AccountEntry, { foreignKey: "createdBy" });
 AccountEntry.belongsTo(User, { foreignKey: "createdBy", as: "creator" });
+// Who moved an entry to Personal (see accountEntry.model.js#isPersonal).
+AccountEntry.belongsTo(User, { foreignKey: "personalMarkedBy", as: "personalMarker" });
+PersonalAuditLog.belongsTo(User, { foreignKey: "userId", as: "user" });
 
 // Customer ↔ AccountEntry (Income entries may optionally reference a real customer)
 Customer.hasMany(AccountEntry, { foreignKey: "customerId" });
@@ -364,4 +368,5 @@ module.exports = {
   Complaint,
   ComplaintAssignee,
   ComplaintLog,
+  PersonalAuditLog,
 };

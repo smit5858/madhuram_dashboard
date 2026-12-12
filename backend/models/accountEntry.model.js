@@ -75,10 +75,31 @@ const AccountEntry = sequelize.define(
       allowNull: true,
       references: { model: "users", key: "id" },
     },
+    // Personal (Account → Personal): a manual, APPROVED entry the owner moved out of business
+    // accounting. It stays in this table (no copy) but is hidden from every business read by the
+    // defaultScope below, and counted in daily_account_balances.personalIn/personalOut instead of
+    // totalIn/totalOut. See controllers/personal.controller.js and helper/personalScope.js.
+    isPersonal: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    personalMarkedAt: { type: DataTypes.DATE, allowNull: true },
+    personalMarkedBy: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: { model: "users", key: "id" },
+    },
+    personalNote: { type: DataTypes.TEXT, allowNull: true },
   },
   {
     tableName: "account_entries",
     timestamps: true,
+    // Central business filter: every Sequelize read/update/destroy on AccountEntry excludes
+    // personal entries unless it explicitly opts out with AccountEntry.scope("personal") or
+    // .unscoped(). Raw SQL can't see this — it uses helper/personalScope.js#BUSINESS_ENTRY_SQL.
+    // Safe for the sync services (incomeSync / pendingBill / order): they only look entries up
+    // by referenceType/referenceId, and a linked entry can never be personal (moveBlockReason).
+    defaultScope: { where: { isPersonal: false } },
+    scopes: {
+      personal: { where: { isPersonal: true } },
+    },
     // Defense-in-depth against duplicate auto-created entries (e.g. a Sale created twice,
     // a retried request) — at most one AccountEntry per (referenceType, referenceId) pair.
     // Rows with no reference (manual Income entries, balance adjustments) have NULL/NULL,
@@ -87,6 +108,8 @@ const AccountEntry = sequelize.define(
       { unique: true, fields: ["referenceType", "referenceId"] },
       // Bank Statement / daily balance: every query filters on entryType + status + date range.
       { name: "account_entries_type_status_date", fields: ["entryType", "status", "entryDate"] },
+      // Personal page: isPersonal + type + date range.
+      { name: "account_entries_personal_type_date", fields: ["isPersonal", "entryType", "entryDate"] },
     ],
   }
 );

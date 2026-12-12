@@ -19,6 +19,9 @@ import ExpenseFormModal from "./components/ExpenseFormModal";
 import ExportDropdown from "@/shared/components/ExportDropdown";
 import TodayFilterButton from "@/shared/components/TodayFilterButton";
 import useUnreadHighlight, { UNREAD_ROW_CLASS } from "@/hook/useUnreadHighlight";
+import usePersonalPermission from "@/shared/personal/usePersonalPermission";
+import MoveToPersonalButton from "@/shared/personal/MoveToPersonalButton";
+import MoveToPersonalModal, { type MoveCandidate } from "@/shared/personal/MoveToPersonalModal";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -108,6 +111,18 @@ const Expense = () => {
   const [approveEntry, setApproveEntry] = useState<ExpenseEntryData | null>(null);
   const [rejectEntry, setRejectEntry] = useState<ExpenseEntryData | null>(null);
 
+  // Account → Personal: single-row action + multi-select bulk move (any entry not already in
+  // Personal can move — the API says why not in personalMoveBlockedReason).
+  const { canMove: canMoveToPersonal } = usePersonalPermission();
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [moveEntries, setMoveEntries] = useState<MoveCandidate[] | null>(null);
+  // A filter change starts a new list, so the selection resets (render-time, no effect).
+  const [selectionFilters, setSelectionFilters] = useState(appliedFilters);
+  if (selectionFilters !== appliedFilters) {
+    setSelectionFilters(appliedFilters);
+    setSelectedIds(new Set());
+  }
+
   // Infinite feed: the first batch loads up front and the next one loads when the list is
   // scrolled to the bottom (see InfiniteScrollFooter). Filters are part of the key, so any change
   // restarts the feed from the first batch.
@@ -133,6 +148,16 @@ const Expense = () => {
 
   const expenseList = useMemo(() => flattenUniqueById(expenseResponse?.pages), [expenseResponse]);
   const expenseTotal = expenseResponse?.pages.at(-1)?.data?.meta?.total ?? 0;
+  const movableExpenses = useMemo(() => expenseList.filter((e) => e.id && !e.personalMoveBlockedReason), [expenseList]);
+  const allMovableSelected = movableExpenses.length > 0 && movableExpenses.every((e) => selectedIds.has(e.id!));
+  const toggleSelected = (id: number) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleAllMovable = () => setSelectedIds(allMovableSelected ? new Set() : new Set(movableExpenses.map((e) => e.id!)));
   // If a later batch fails, the loaded rows stay and the footer offers a retry.
   const initialLoadError = isError && !expenseResponse;
 
@@ -293,6 +318,28 @@ const Expense = () => {
         </Formik>
       </div>
 
+      {canMoveToPersonal && selectedIds.size > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-xs">
+          <span className="font-semibold text-violet-800">{selectedIds.size} selected</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              className="rounded-full border border-violet-200 bg-white px-3 py-1.5 font-semibold text-violet-700 hover:bg-violet-100"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => setMoveEntries(expenseList.filter((e) => e.id && selectedIds.has(e.id)).map((e) => ({ id: e.id!, amount: e.amount })))}
+              className="rounded-full bg-violet-600 px-3 py-1.5 font-bold text-white hover:bg-violet-700"
+            >
+              Move to Personal
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="rounded-xl border border-gray-200 overflow-hidden">
         {isLoading ? (
           <div className="flex h-48 items-center justify-center">
@@ -315,6 +362,19 @@ const Expense = () => {
             <table className="min-w-full divide-y divide-gray-200 text-left text-sm">
               <thead className="sticky top-0 z-10 bg-gray-50 text-xs font-semibold uppercase tracking-wider text-gray-600">
                 <tr>
+                  {canMoveToPersonal && (
+                    <th className="px-4 py-3 w-10">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all entries that can move to Personal"
+                        title="Select all entries that can move to Personal"
+                        checked={allMovableSelected}
+                        disabled={movableExpenses.length === 0}
+                        onChange={toggleAllMovable}
+                        className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-violet-600"
+                      />
+                    </th>
+                  )}
                   <th className="px-4 py-3 whitespace-nowrap">Sr No</th>
                   <th className="px-4 py-3 whitespace-nowrap">Name</th>
                   <th className="px-4 py-3 whitespace-nowrap">Product</th>
@@ -328,6 +388,18 @@ const Expense = () => {
               <tbody className="divide-y divide-gray-100">
                 {expenseList.map((entry, idx) => (
                   <tr key={entry.id} className={isUnread("accountEntry", entry.id) ? UNREAD_ROW_CLASS : "hover:bg-gray-50"}>
+                    {canMoveToPersonal && (
+                      <td className="px-4 py-3" title={entry.personalMoveBlockedReason || undefined}>
+                        <input
+                          type="checkbox"
+                          aria-label="Select for Move to Personal"
+                          checked={!!entry.id && selectedIds.has(entry.id)}
+                          disabled={!entry.id || Boolean(entry.personalMoveBlockedReason)}
+                          onChange={() => entry.id && toggleSelected(entry.id)}
+                          className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-violet-600 disabled:cursor-not-allowed disabled:opacity-40"
+                        />
+                      </td>
+                    )}
                     <td className="px-4 py-3 whitespace-nowrap text-gray-500">{idx + 1}</td>
                     <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">{entry.name}</td>
                     <td className="px-4 py-3 text-gray-800 whitespace-nowrap">{entry.product || "—"}</td>
@@ -368,6 +440,12 @@ const Expense = () => {
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
+                        )}
+                        {canMoveToPersonal && entry.id && (
+                          <MoveToPersonalButton
+                            blockedReason={entry.personalMoveBlockedReason}
+                            onClick={() => setMoveEntries([{ id: entry.id!, amount: entry.amount }])}
+                          />
                         )}
                         {isAdmin && entry.status === "PENDING" && (
                           <button
@@ -412,6 +490,14 @@ const Expense = () => {
       </div>
 
       {viewEntry && <ExpenseViewModal entry={viewEntry} onClose={() => setViewEntry(null)} />}
+      {moveEntries && (
+        <MoveToPersonalModal
+          entries={moveEntries}
+          kindLabel="Expense"
+          onClose={() => setMoveEntries(null)}
+          onMoved={() => setSelectedIds(new Set())}
+        />
+      )}
       {(showAddModal || editEntry) && (
         <ExpenseFormModal
           entry={editEntry}

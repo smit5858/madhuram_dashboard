@@ -215,7 +215,8 @@ const BankStatementAccount = () => {
                 ) : (
                   rows.map((row) => {
                     const isExpense = row.entryType === "EXPENSE";
-                    const canOpen = isExpense ? canOpenExpense : canOpenIncome;
+                    const isPersonal = row.isPersonal || row.sourceType === "personal";
+                    const canOpen = !isPersonal && row.incomeId !== null && (isExpense ? canOpenExpense : canOpenIncome);
                     const sourceHref = isExpense
                       ? `${Routing.AccountExpense}?openExpenseId=${row.incomeId}`
                       : `${Routing.AccountIncome}?openIncomeId=${row.incomeId}`;
@@ -223,7 +224,14 @@ const BankStatementAccount = () => {
                       <tr key={row.lineId} className="hover:bg-gray-50">
                         <td className="px-4 py-3 whitespace-nowrap text-gray-600">{formatDisplayDate(row.date)}</td>
                         <td className="px-4 py-3 whitespace-nowrap">
-                          {canOpen ? (
+                          {isPersonal ? (
+                            <span
+                              className="inline-flex rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700"
+                              title="Personal entry, kept here so the bank balance matches the real bank"
+                            >
+                              Personal
+                            </span>
+                          ) : canOpen ? (
                             <Link
                               to={sourceHref}
                               className="font-medium text-[#3d6fe0] hover:underline"
@@ -232,7 +240,7 @@ const BankStatementAccount = () => {
                               {row.receiptNo}
                             </Link>
                           ) : (
-                            <span className="font-medium text-gray-800">{row.receiptNo}</span>
+                            <span className="font-medium text-gray-800">{row.receiptNo ?? "—"}</span>
                           )}
                           {row.reference && <div className="text-xs text-gray-500">Ref: {row.reference}</div>}
                         </td>

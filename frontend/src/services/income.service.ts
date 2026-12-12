@@ -46,6 +46,8 @@ export interface IncomeEntryData {
     /** Read-only: the record this entry was synced from, e.g. "sale" + the sale's id. */
     referenceType?: string | null;
     referenceId?: number | null;
+    /** Why this entry can't move to Account → Personal (null = it can). */
+    personalMoveBlockedReason?: string | null;
     status?: IncomeStatus;
     creator?: { id: number; name: string } | null;
     createdAt?: string;
@@ -73,6 +75,9 @@ export interface DailyBalanceData {
     openingBalance: number | string;
     totalIn: number | string;
     totalOut: number | string;
+    /** Approved entries moved to Account → Personal — real money, so part of the closing balance. */
+    personalIn: number | string;
+    personalOut: number | string;
     closingBalance: number | string;
 }
 
