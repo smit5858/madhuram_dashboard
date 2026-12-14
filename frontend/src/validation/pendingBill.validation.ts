@@ -107,3 +107,16 @@ export const pendingBillEntryWithPaymentSchema = pendingBillEntrySchema
   });
 
 export type PendingBillEntryWithPaymentFormValues = z.infer<typeof pendingBillEntryWithPaymentSchema>;
+
+// Account page "Settle" — how much of the outstanding the seller agreed to write off. Capped at the
+// current outstanding (the backend re-checks against the live balance).
+export const createPendingBillSettlementSchema = (outstanding: number) =>
+  z.object({
+    amount: amountField.refine((val) => Number(val) <= outstanding, {
+      message: `Settled amount cannot be more than the outstanding (₹${outstanding.toLocaleString("en-IN")})`,
+    }),
+    settlementDate: z.string().min(1, "Date is required"),
+    notes: z.string().max(1000, "Notes must be under 1000 characters").optional(),
+  });
+
+export type PendingBillSettlementFormValues = z.infer<ReturnType<typeof createPendingBillSettlementSchema>>;

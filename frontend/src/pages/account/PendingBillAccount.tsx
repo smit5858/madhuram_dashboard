@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { useNavigate, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
-import { ArrowLeft, Ban, CreditCard, Edit2, Eye, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, Ban, CreditCard, Edit2, Eye, Handshake, Plus, Trash2 } from "lucide-react";
 import type { RootState } from "@/store/store";
 import pendingBillService, { type PendingBillData, type PendingBillAccountTransaction } from "@/services/pendingBill.service";
 import { formatDisplayDate } from "@/shared/utils/date";
@@ -12,6 +12,7 @@ import PendingBillViewModal from "./components/PendingBillViewModal";
 import PendingBillFormModal from "./components/PendingBillFormModal";
 import PendingBillPaymentFormModal from "./components/PendingBillPaymentFormModal";
 import PendingBillAccountPaymentModal from "./components/PendingBillAccountPaymentModal";
+import PendingBillSettleModal from "./components/PendingBillSettleModal";
 import useUnreadHighlight, { UNREAD_ROW_CLASS } from "@/hook/useUnreadHighlight";
 
 interface ApiErrorLike {
@@ -46,6 +47,8 @@ const PendingBillAccount = () => {
   const isUnread = useUnreadHighlight();
   const { permissions, role } = useSelector((state: RootState) => state.auth);
   const isAdmin = role === "Admin";
+  // Settle is Admin/Account only, same as Debited's Discount — the backend enforces it.
+  const canSettle = isAdmin || role === "Account";
 
   const pagePermission = useMemo(() => {
     const fallback = { canRead: false, canCreate: false, canUpdate: false, canDelete: false };
@@ -59,6 +62,7 @@ const PendingBillAccount = () => {
 
 
   const [showPayModal, setShowPayModal] = useState(false);
+  const [showSettleModal, setShowSettleModal] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [viewBillId, setViewBillId] = useState<number | null>(null);
   const [editBill, setEditBill] = useState<PendingBillData | null>(null);
@@ -167,9 +171,10 @@ const PendingBillAccount = () => {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className={`grid grid-cols-1 gap-3 ${account.totalSettled > 0 ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
         <StatCard label="Total Bill Amount" value={formatCurrency(account.totalBilled)} />
         <StatCard label="Total Paid" value={formatCurrency(account.totalPaid)} tone="text-emerald-600" />
+        {account.totalSettled > 0 && <StatCard label="Total Settled" value={formatCurrency(account.totalSettled)} tone="text-amber-600" />}
         <StatCard label="Current Outstanding" value={formatCurrency(account.outstanding)} tone={settled ? "text-slate-500" : "text-rose-600"} />
       </div>
 
@@ -192,6 +197,15 @@ const PendingBillAccount = () => {
               className="inline-flex items-center gap-2 rounded-full bg-[#3d6fe0] px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-blue-500/20 transition hover:bg-[#3162d2] active:scale-[0.98]"
             >
               <CreditCard className="h-4 w-4" /> Pay / Add Payment
+            </button>
+          )}
+          {pagePermission.canCreate && canSettle && !settled && (
+            <button
+              type="button"
+              onClick={() => setShowSettleModal(true)}
+              className="inline-flex items-center gap-2 rounded-full border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-700 hover:bg-amber-100"
+            >
+              <Handshake className="h-4 w-4" /> Settle
             </button>
           )}
         </div>
@@ -316,7 +330,7 @@ const PendingBillAccount = () => {
                   <tr key={t.id} className={`transition-colors ${isUnread("pendingBill", t.billId) ? UNREAD_ROW_CLASS : "hover:bg-slate-50/70"}`}>
                     <td className="px-4 py-3.5 font-mono text-slate-400">{index + 1}</td>
                     <td className="px-4 py-3.5 whitespace-nowrap">{formatDisplayDate(t.date)}</td>
-                    <td className="px-4 py-3.5 whitespace-nowrap font-semibold">{t.type === "BILL" ? "Bill" : "Payment"}</td>
+                    <td className="px-4 py-3.5 whitespace-nowrap font-semibold">{t.type === "BILL" ? "Bill" : t.type === "SETTLEMENT" ? "Settlement" : "Payment"}</td>
                     <td className="px-4 py-3.5">
                       {t.description}
                       {t.paymentStatus && t.paymentStatus !== "Verified" && (
@@ -326,7 +340,11 @@ const PendingBillAccount = () => {
                         </div>
                       )}
                     </td>
-                    <td className={`px-4 py-3.5 text-right font-bold whitespace-nowrap ${t.type === "BILL" ? "text-rose-600" : "text-emerald-600"}`}>
+                    <td
+                      className={`px-4 py-3.5 text-right font-bold whitespace-nowrap ${
+                        t.type === "BILL" ? "text-rose-600" : t.type === "SETTLEMENT" ? "text-amber-600" : "text-emerald-600"
+                      }`}
+                    >
                       {t.type === "BILL" ? "+" : "−"}
                       {formatCurrency(t.amount)}
                     </td>
@@ -371,6 +389,14 @@ const PendingBillAccount = () => {
         />
       )}
       {payBill && <PendingBillPaymentFormModal bill={payBill} onClose={() => setPayBill(null)} />}
+      {showSettleModal && (
+        <PendingBillSettleModal
+          accountKey={account.accountKey}
+          accountName={account.name}
+          outstanding={account.outstanding}
+          onClose={() => setShowSettleModal(false)}
+        />
+      )}
       {showPayModal && (
         <PendingBillAccountPaymentModal
           accountKey={account.accountKey}

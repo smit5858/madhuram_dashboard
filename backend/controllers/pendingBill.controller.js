@@ -71,6 +71,7 @@ function serializePayment(p) {
     id: p.id,
     pendingBillId: p.pendingBillId,
     accountKey: p.accountKey,
+    kind: p.kind,
     amount: p.amount,
     paymentMethod: p.paymentMethod,
     paymentDate: p.paymentDate,
@@ -148,10 +149,13 @@ exports.getPendingBills = async (req, res) => {
 const sumOf = (rows, pick) => round2(rows.reduce((total, row) => total + Number(pick(row)), 0));
 
 // The account-level figures every account shows, from its bills (cancelled/rejected bills are
-// history only — they never count toward what's billed, paid or owed).
-const summarizeAccount = (accountKey, bills) => {
+// history only — they never count toward what's billed, paid or owed). `totalSettled` is the sum of
+// the account's verified settlements (see createAccountSettlement): a bill's paidAmount includes
+// them, so they're taken back out of Total Paid and shown on their own.
+const summarizeAccount = (accountKey, bills, totalSettled = 0) => {
   const live = bills.filter(isLive);
   const outstanding = sumOf(live, (b) => b.remainingAmount);
+  const settled = round2(totalSettled);
   return {
     accountKey,
     name: accountNameFor(bills[0]),
@@ -159,7 +163,8 @@ const summarizeAccount = (accountKey, bills) => {
     // Every bill id (history included) so the list can highlight an account with an unread bill notification.
     billIds: bills.map((b) => b.id),
     totalBilled: sumOf(live, (b) => b.amount),
-    totalPaid: sumOf(live, (b) => b.paidAmount),
+    totalPaid: Math.max(0, round2(sumOf(live, (b) => b.paidAmount) - settled)),
+    totalSettled: settled,
     outstanding,
     // Fully paid accounts drop out of the Active list but stay reachable under Settled / History.
     status: outstanding > EPSILON ? "PENDING" : "SETTLED",
@@ -182,7 +187,7 @@ exports.getPendingBillAccounts = async (req, res) => {
       order: [["billDate", "ASC"], ["id", "ASC"]],
     });
     const payments = await PendingBillPayment.findAll({
-      attributes: ["id", "pendingBillId", "accountKey", "paymentDate"],
+      attributes: ["id", "pendingBillId", "accountKey", "paymentDate", "kind", "amount"],
       where: { status: "Verified" },
     });
 
@@ -191,14 +196,17 @@ exports.getPendingBillAccounts = async (req, res) => {
     for (const bill of bills) {
       const key = bill.accountKey || accountKeyFor(bill);
       keyByBillId.set(bill.id, key);
-      if (!groups.has(key)) groups.set(key, { bills: [], dates: [] });
+      if (!groups.has(key)) groups.set(key, { bills: [], dates: [], settled: 0 });
       const group = groups.get(key);
       group.bills.push(bill);
       if (isLive(bill)) group.dates.push(bill.billDate);
     }
     for (const payment of payments) {
       const key = payment.pendingBillId != null ? keyByBillId.get(payment.pendingBillId) : payment.accountKey;
-      if (key && groups.has(key)) groups.get(key).dates.push(payment.paymentDate);
+      if (!key || !groups.has(key)) continue;
+      const group = groups.get(key);
+      group.dates.push(payment.paymentDate);
+      if (payment.kind === "SETTLEMENT") group.settled += Number(payment.amount);
     }
 
     const term = search && search.trim() ? search.trim().toLowerCase() : null;
@@ -206,7 +214,7 @@ exports.getPendingBillAccounts = async (req, res) => {
     for (const [key, group] of groups) {
       if (!group.bills.some(isLive)) continue;
 
-      const summary = summarizeAccount(key, group.bills);
+      const summary = summarizeAccount(key, group.bills, group.settled);
       if (summary.status !== status) continue;
       if (
         term &&
@@ -284,17 +292,22 @@ exports.getPendingBillAccount = async (req, res) => {
     }
     for (const payment of payments) {
       const expense = expenseByPaymentId.get(payment.id);
+      const isSettlement = payment.kind === "SETTLEMENT";
       entries.push({
         id: `payment-${payment.id}`,
-        type: "PAYMENT",
+        type: isSettlement ? "SETTLEMENT" : "PAYMENT",
         date: payment.paymentDate,
         amount: Number(payment.amount),
-        description: payment.pendingBillId != null ? `Payment — ${billById.get(payment.pendingBillId)?.name || "bill"}` : "Payment",
+        description: isSettlement
+          ? "Settlement"
+          : payment.pendingBillId != null
+            ? `Payment — ${billById.get(payment.pendingBillId)?.name || "bill"}`
+            : "Payment",
         note: payment.notes || null,
         paymentId: payment.id,
         billId: payment.pendingBillId,
-        paymentMethod: payment.paymentMethod,
-        bankAccount: payment.bankAccount || null,
+        paymentMethod: isSettlement ? undefined : payment.paymentMethod,
+        bankAccount: isSettlement ? null : payment.bankAccount || null,
         reference: payment.transactionRef,
         paymentStatus: payment.status,
         rejectionReason: payment.rejectionReason,
@@ -306,7 +319,7 @@ exports.getPendingBillAccount = async (req, res) => {
 
     entries.sort((a, b) => a.date.localeCompare(b.date) || new Date(a._order[0]) - new Date(b._order[0]) || a._order[1] - b._order[1] || a._order[2] - b._order[2]);
 
-    // Running outstanding: a bill adds to it, a verified payment takes from it. A payment still
+    // Running outstanding: a bill adds to it, a verified payment or settlement takes from it. A payment still
     // awaiting verification (or rejected) — only possible on the old submit-then-verify flow —
     // doesn't move the balance.
     let balance = 0;
@@ -319,7 +332,14 @@ exports.getPendingBillAccount = async (req, res) => {
     return res.status(200).json({
       success: true,
       data: {
-        account: { ...summarizeAccount(accountKey, bills), lastTransactionDate: transactions.length ? transactions[transactions.length - 1].date : null },
+        account: {
+          ...summarizeAccount(
+            accountKey,
+            bills,
+            sumOf(payments.filter((p) => p.kind === "SETTLEMENT" && p.status === "Verified"), (p) => p.amount)
+          ),
+          lastTransactionDate: transactions.length ? transactions[transactions.length - 1].date : null,
+        },
         bills: bills.map(serializePendingBill),
         transactions,
       },
@@ -645,6 +665,83 @@ exports.createAccountPayment = async (req, res) => {
     return res.status(201).json({
       success: true,
       message: "Payment recorded successfully",
+      data: {
+        payment: serializePayment(result.payment),
+        previousOutstanding: result.previousOutstanding,
+        outstanding: result.outstanding,
+      },
+    });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
+// POST /pending-bills/accounts/:accountKey/settlements — "Settle" on the Account Details page,
+// Admin/Account only (same as Debited's "Discount"). The seller agreed to write off part (or all)
+// of what we still owe them: it reduces the outstanding exactly like an account-level payment
+// (applied oldest-bill-first), but no money moves, so it creates no Expense and needs no
+// Total Out recalculation. Capped at the current outstanding.
+exports.createAccountSettlement = async (req, res) => {
+  try {
+    if (req.user.roleName !== "Admin" && req.user.roleName !== "Account") {
+      return res.status(403).json({ success: false, message: "Forbidden: only Admin or Account can settle a pending bill" });
+    }
+
+    const accountKey = normalizeAccountKey(req.params.accountKey);
+    if (!accountKey) return res.status(400).json({ success: false, message: "Account is required" });
+
+    const { amount, settlementDate, notes } = req.body || {};
+    const parsedAmount = parseFloat(amount);
+    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+      return res.status(400).json({ success: false, message: "Settled amount must be greater than 0" });
+    }
+    if (notes !== undefined && notes !== null && typeof notes !== "string") {
+      return res.status(400).json({ success: false, message: "Note must be text" });
+    }
+    const note = typeof notes === "string" ? notes.trim() : "";
+    if (note.length > 1000) return res.status(400).json({ success: false, message: "Note must be under 1000 characters" });
+
+    const result = await sequelize.transaction(async (transaction) => {
+      const bills = await pendingBillService.loadAccountBills(accountKey, { transaction, lock: true });
+      if (bills.length === 0) throw httpError(404, "Pending bill account not found");
+
+      const previousOutstanding = pendingBillService.outstandingOf(bills);
+      if (previousOutstanding <= EPSILON) throw httpError(400, "This account has nothing outstanding");
+      const settledAmount = round2(parsedAmount);
+      if (settledAmount > previousOutstanding + EPSILON) {
+        throw httpError(400, `Settled amount cannot be more than the outstanding balance of ${formatRupees(previousOutstanding)}`);
+      }
+
+      const created = await PendingBillPayment.create(
+        {
+          kind: "SETTLEMENT",
+          amount: settledAmount,
+          paymentMethod: "Other",
+          paymentDate: settlementDate || new Date().toISOString().slice(0, 10),
+          transactionRef: null,
+          bankAccountId: null,
+          notes: note || null,
+          pendingBillId: null,
+          accountKey,
+          status: "Verified",
+          verifiedAt: new Date(),
+          createdBy: req.user.id,
+        },
+        { transaction }
+      );
+
+      const { bills: updatedBills } = await pendingBillService.recalculateAccount(accountKey, { transaction, actingUserId: req.user.id });
+
+      return {
+        payment: await PendingBillPayment.findByPk(created.id, { include: PAYMENT_INCLUDE, transaction }),
+        previousOutstanding,
+        outstanding: pendingBillService.outstandingOf(updatedBills),
+      };
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Settlement recorded successfully",
       data: {
         payment: serializePayment(result.payment),
         previousOutstanding: result.previousOutstanding,

@@ -162,6 +162,8 @@ const createExpenseForPayment = async (payment, { accountName, fallbackUserId },
     transaction,
   });
   if (existing) return existing;
+  // A settlement is a write-off, not money paid — it must never show up as an Expense.
+  if (payment.kind === "SETTLEMENT") return null;
 
   const createdBy = payment.createdBy ?? fallbackUserId ?? null;
   if (!createdBy) {

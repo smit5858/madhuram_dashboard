@@ -18,6 +18,9 @@ router.post("/", authenticate, authorize(ROUTE_PATH, "create"), realtime("create
 router.get("/accounts", authenticate, authorize(ROUTE_PATH, "read"), pendingBillController.getPendingBillAccounts);
 router.get("/accounts/:accountKey", authenticate, authorize(ROUTE_PATH, "read"), pendingBillController.getPendingBillAccount);
 router.post("/accounts/:accountKey/payments", authenticate, authorize(ROUTE_PATH, "create"), realtime("payment_added"), pendingBillController.createAccountPayment);
+// "Settle" — write off part of what's owed with no Expense; Admin/Account only, checked inline
+// in the controller on top of canCreate (same rule as Debited's Discount).
+router.post("/accounts/:accountKey/settlements", authenticate, authorize(ROUTE_PATH, "create"), realtime("settled"), pendingBillController.createAccountSettlement);
 
 router.get("/:id", authenticate, authorize(ROUTE_PATH, "read"), pendingBillController.getPendingBillById);
 router.put("/:id", authenticate, authorize(ROUTE_PATH, "update"), realtime("updated"), pendingBillController.updatePendingBill);

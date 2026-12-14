@@ -11,6 +11,8 @@ export interface PendingBillPaymentData {
     /** Null for an account-level payment (made from the account page), which belongs to `accountKey`. */
     pendingBillId?: number | null;
     accountKey?: string | null;
+    /** SETTLEMENT = the account page's "Settle": a write-off that lowers the outstanding but creates no Expense. */
+    kind?: "PAYMENT" | "SETTLEMENT";
     amount: number | string;
     paymentMethod: PendingBillPaymentMethod;
     paymentDate: string;
@@ -98,7 +100,9 @@ export interface PendingBillAccountSummary {
     billCount: number;
     billIds?: number[];
     totalBilled: number;
+    /** Money actually paid — settlements are excluded and reported in totalSettled. */
     totalPaid: number;
+    totalSettled: number;
     outstanding: number;
     /** PENDING = still owes money (Active); SETTLED = fully paid (Settled / History). */
     status: "PENDING" | "SETTLED";
@@ -114,10 +118,11 @@ export interface PendingBillAccountFilters {
     limit?: number;
 }
 
-/** One row of an account's transaction history: a bill (adds to what's owed) or a payment (reduces it). */
+/** One row of an account's transaction history: a bill (adds to what's owed), or a payment or
+ *  settlement (reduces it — a settlement has no payment method and no Expense). */
 export interface PendingBillAccountTransaction {
     id: string;
-    type: "BILL" | "PAYMENT";
+    type: "BILL" | "PAYMENT" | "SETTLEMENT";
     date: string;
     amount: number;
     description: string;
@@ -162,6 +167,20 @@ const getPendingBillAccount = (accountKey: string) =>
 const createAccountPayment = (accountKey: string, data: PendingBillPaymentEntryData) =>
     httpService.post<{ success: boolean; message: string; data: AccountPaymentResult }>(
         `/pending-bills/accounts/${encodeURIComponent(accountKey)}/payments`,
+        data
+    );
+
+export interface PendingBillSettlementData {
+    amount: number | string;
+    settlementDate?: string;
+    notes?: string;
+}
+
+// "Settle" — lowers the account's outstanding without any Expense entry (like Debited's Discount),
+// see pendingBill.controller.js#createAccountSettlement.
+const createAccountSettlement = (accountKey: string, data: PendingBillSettlementData) =>
+    httpService.post<{ success: boolean; message: string; data: AccountPaymentResult }>(
+        `/pending-bills/accounts/${encodeURIComponent(accountKey)}/settlements`,
         data
     );
 
@@ -213,6 +232,7 @@ export default {
     getPendingBillAccounts,
     getPendingBillAccount,
     createAccountPayment,
+    createAccountSettlement,
     getPendingBills,
     getPendingBillById,
     createPendingBill,

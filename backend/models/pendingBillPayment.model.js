@@ -28,6 +28,16 @@ const PendingBillPayment = sequelize.define(
     // belongs to. Null for a per-bill payment, which reaches its account through its bill.
     accountKey: { type: DataTypes.STRING, allowNull: true },
 
+    // PAYMENT: money actually paid — creates its own linked Expense.
+    // SETTLEMENT: the account page's "Settle" — the seller agreed to write off part of what we
+    // owe (like Debited's "Discount"). It reduces the outstanding the same way a payment does, but
+    // no money moves, so it never creates an Expense and never touches Total Out. Stored with
+    // paymentMethod "Other" and no bank, since that column is NOT NULL.
+    kind: {
+      type: DataTypes.ENUM("PAYMENT", "SETTLEMENT"),
+      allowNull: false,
+      defaultValue: "PAYMENT",
+    },
     amount: { type: DataTypes.DECIMAL(10, 2), allowNull: false },
     // "Cheque" was retired — see server.js#ensureChequePaymentMethodBackfilled for the one-time
     // data migration.
