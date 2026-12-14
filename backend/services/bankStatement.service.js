@@ -74,7 +74,7 @@ const accountKeySql = (bankColumn, methodColumn) =>
  * can use its own date index. Uses the :from / :to / :fromTs / :toTs replacements returned
  * alongside.
  */
-const buildLinesSql = ({ from, to }) => {
+const buildLinesSql = ({ from, to }, { fromOpeningDates = true } = {}) => {
   const replacements = { to, toTs: businessCutoffUtc(to) };
   const entryDateCond = from ? "a.entryDate BETWEEN :from AND :to" : "a.entryDate <= :to";
   // Business date D covers createdAt from 18:00 IST on D-1 (on D-2 for a Monday, since
@@ -160,7 +160,22 @@ const buildLinesSql = ({ from, to }) => {
     FROM account_entries a
     WHERE ${APPROVED_EXPENSE} AND ${entryDateCond}`;
 
-  return { sql, replacements };
+  if (!fromOpeningDates) return { sql, replacements };
+
+  // The statement starts at each account's opening-balance date: lines dated before it are left
+  // out everywhere (lists, totals, exports). Nothing is deleted; Income / Expense / customer
+  // ledger keep every row. Unassigned has no date of its own, so it starts at the earliest one
+  // set on any account. A bank row that no longer exists keeps all its lines.
+  const startsSql = `
+    SELECT u.* FROM (${sql}) u
+    LEFT JOIN bank_accounts sba ON (u.accountKey = 'cash' AND sba.accountType = 'CASH')
+      OR (u.accountKey NOT IN ('cash', 'unassigned') AND sba.id = CAST(u.accountKey AS UNSIGNED))
+    WHERE CASE
+      WHEN u.accountKey = 'unassigned' THEN
+        u.date >= COALESCE((SELECT MIN(b2.openingBalanceDate) FROM bank_accounts b2), u.date)
+      ELSE sba.openingBalanceDate IS NULL OR u.date >= sba.openingBalanceDate
+    END`;
+  return { sql: startsSql, replacements };
 };
 
 const query = (sql, replacements) => sequelize.query(sql, { replacements, type: QueryTypes.SELECT });
@@ -237,7 +252,8 @@ const logReconciliation = async (range, statementTotal) => {
     if (Math.abs(rangeIncome - statementTotal) < TOLERANCE) return;
 
     const farFuture = "9999-12-31";
-    const { sql, replacements } = buildLinesSql({ from: null, to: farFuture });
+    // Every line, ignoring opening-balance dates, so it can be compared with the whole Income total.
+    const { sql, replacements } = buildLinesSql({ from: null, to: farFuture }, { fromOpeningDates: false });
     const [allLines] = await query(`SELECT COALESCE(SUM(l.amount), 0) AS total FROM (${sql}) l WHERE l.entryType = 'INCOME'`, replacements);
     const allIncome = await incomeTotal("");
     if (Math.abs(toAmount(allLines.total) - allIncome) >= TOLERANCE) {
