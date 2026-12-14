@@ -219,9 +219,9 @@ const BankStatement = () => {
               </span>
               <div>
                 <p className="text-xs font-medium uppercase tracking-wide text-blue-100">Total (all banks + cash)</p>
-                <p className="text-2xl font-bold">{formatINR(summary.total.received - summary.total.paid)}</p>
+                <p className="text-2xl font-bold">{formatINR(summary.total.currentBalance)}</p>
                 <p className="text-[11px] text-blue-100">
-                  net (received − paid) · {summary.total.entries} {summary.total.entries === 1 ? "entry" : "entries"} in this period
+                  current balance · {summary.total.entries} {summary.total.entries === 1 ? "entry" : "entries"} in this period
                 </p>
               </div>
             </div>
