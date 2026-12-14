@@ -4,6 +4,8 @@ import toast from "react-hot-toast";
 import { XCircle } from "lucide-react";
 import bankAccountService from "@/services/bankAccount.service";
 import FormikInput from "@/shared/components/formik-fields/FormikInput";
+import { formatINR } from "@/shared/utils/currency";
+import { formatDisplayDate, getTodayISODate } from "@/shared/utils/date";
 import { openingBalanceSchema, type OpeningBalanceFormValues } from "@/validation/bankStatement.validation";
 
 interface ApiErrorLike {
@@ -72,7 +74,9 @@ const OpeningBalanceModal = ({ bankAccountId, accountName, openingBalance, openi
         </div>
 
         <Formik
-          initialValues={{ openingBalance: String(Number(openingBalance) || 0), openingBalanceDate: openingBalanceDate || "" }}
+          // Setting an opening balance starts fresh: empty amount, dated today, so every earlier
+          // entry is left out. The previous value is shown below for reference only.
+          initialValues={{ openingBalance: "", openingBalanceDate: getTodayISODate() }}
           validate={validate}
           onSubmit={(values) => saveMutation.mutate(values)}
         >
@@ -83,6 +87,10 @@ const OpeningBalanceModal = ({ bankAccountId, accountName, openingBalance, openi
               <p className="sm:col-span-2 text-[11px] leading-relaxed text-slate-500">
                 The real balance of this account on the chosen date. Bank Statement starts from this amount and adds only
                 entries on or after this date — earlier entries are ignored. Leave the date empty to count every entry.
+              </p>
+              <p className="sm:col-span-2 text-[11px] text-slate-400">
+                Previously set: {formatINR(Number(openingBalance) || 0)}
+                {openingBalanceDate ? ` as on ${formatDisplayDate(openingBalanceDate)}` : " (no date)"}
               </p>
             </div>
             <div className="flex justify-end gap-2 border-t border-slate-100 px-6 py-4">
