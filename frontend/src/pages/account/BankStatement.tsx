@@ -74,35 +74,14 @@ const AccountCard = ({
         </div>
       </div>
 
-      <dl className="grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-[11px]">
-        <div>
-          <dt className="text-slate-400">Opening</dt>
-          <dd className="font-semibold text-slate-700">{isUnassigned ? "—" : formatINR(account.openingBalance)}</dd>
-          {!isUnassigned && account.broughtForward !== 0 && (
-            <dd
-              className="text-[10px] leading-tight text-slate-400"
-              title="Opening balance at the start of this period = saved opening balance + money in − money out before it"
-            >
-              {formatINR(account.savedOpeningBalance)} set + {formatINR(account.broughtForward)} b/f
-            </dd>
-          )}
-        </div>
-        <div>
-          <dt className="text-slate-400">Current</dt>
-          <dd className="font-semibold text-slate-900">{isUnassigned ? "—" : formatINR(account.currentBalance)}</dd>
-        </div>
-        <div className="text-right">
-          <dt className="text-slate-400">Entries</dt>
-          <dd className="font-semibold text-slate-700">{account.entries}</dd>
-        </div>
+      <dl className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-[11px]">
+        <dt className="text-slate-400">Entries</dt>
+        <dd className="font-semibold text-slate-700">{account.entries}</dd>
       </dl>
     </button>
     {!isUnassigned && (
       <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/60 px-4 py-2 text-[11px] text-slate-500">
-        <span className="truncate">
-          Saved opening: <span className="font-semibold text-slate-700">{formatINR(account.savedOpeningBalance)}</span>
-          {account.openingBalanceDate ? ` as on ${formatDisplayDate(account.openingBalanceDate)}` : " (no date)"}
-        </span>
+        <span className="truncate">Opening balance</span>
         {onEditOpening && (
           <button
             type="button"
