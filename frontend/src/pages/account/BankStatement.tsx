@@ -81,7 +81,13 @@ const AccountCard = ({
     </button>
     {!isUnassigned && (
       <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/60 px-4 py-2 text-[11px] text-slate-500">
-        <span className="truncate">Opening balance</span>
+        <div className="min-w-0">
+          <p className="text-slate-400">Opening balance</p>
+          <p className="text-sm font-semibold text-slate-800">{formatINR(account.savedOpeningBalance)}</p>
+          <p className="text-[10px] text-slate-400">
+            {account.openingBalanceDate ? `as on ${formatDisplayDate(account.openingBalanceDate)}` : "no date set"}
+          </p>
+        </div>
         {onEditOpening && (
           <button
             type="button"
