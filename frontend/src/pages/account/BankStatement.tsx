@@ -213,17 +213,13 @@ const BankStatement = () => {
               </span>
               <div>
                 <p className="text-xs font-medium uppercase tracking-wide text-blue-100">Total (all banks + cash)</p>
-                <p className="text-2xl font-bold">{formatINR(summary.total.currentBalance)}</p>
+                <p className="text-2xl font-bold">{formatINR(summary.total.received - summary.total.paid)}</p>
                 <p className="text-[11px] text-blue-100">
-                  current balance · {summary.total.entries} {summary.total.entries === 1 ? "entry" : "entries"} in this period
+                  net (received − paid) · {summary.total.entries} {summary.total.entries === 1 ? "entry" : "entries"} in this period
                 </p>
               </div>
             </div>
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-4">
-              <div>
-                <dt className="text-blue-100">Opening Balance</dt>
-                <dd className="text-base font-semibold">{formatINR(summary.total.openingBalance)}</dd>
-              </div>
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs">
               <div>
                 <dt className="text-blue-100">Received</dt>
                 <dd className="text-base font-semibold">+ {formatINR(summary.total.received)}</dd>
@@ -231,10 +227,6 @@ const BankStatement = () => {
               <div>
                 <dt className="text-blue-100">Paid (Expense)</dt>
                 <dd className="text-base font-semibold">− {formatINR(summary.total.paid)}</dd>
-              </div>
-              <div>
-                <dt className="text-blue-100">Current Balance</dt>
-                <dd className="text-base font-semibold">{formatINR(summary.total.currentBalance)}</dd>
               </div>
             </dl>
           </button>
