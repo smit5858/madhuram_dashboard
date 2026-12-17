@@ -368,7 +368,7 @@ const CourierTable = ({
         const commonCourierName = commonCourierValue(group.items, "courierName");
         const commonTrackId = commonCourierValue(group.items, "trackId");
         const commonTo = commonCourierValue(group.items, "to");
-        const commonCreatedAt = commonCourierValue(group.items, "createdAt");
+        const commonCreatedAt = commonCourierValue(group.items, "entryDate");
         const matchedCompany = courierCompanies.find((c) => c.name === commonCourierName);
         const trackingLink = commonTrackId ? buildTrackingLink(matchedCompany?.trackingLinkTemplate, commonTrackId) : null;
 
