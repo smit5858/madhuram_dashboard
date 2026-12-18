@@ -2,7 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const multer = require("multer");
-const { ALLOWED_FILE_TYPES, MAX_FILE_BYTES, MAX_FILE_MB, MAX_FILES_PER_ENTRY } = require("../config/afterService");
+const { ALLOWED_FILE_TYPES, MAX_FILES_PER_ENTRY } = require("../config/afterService");
 const { STAGING_DIR, getExtension } = require("../services/afterService.service");
 
 // Multipart upload for After Service files (field name "files", up to MAX_FILES_PER_ENTRY per
@@ -26,8 +26,8 @@ const upload = multer({
   storage,
   // Filenames sent by browsers are UTF-8; multer's default (latin1) would mangle e.g. "ગુજરાતી.pdf".
   defParamCharset: "utf8",
+  // No per-file size limit: files of any size are accepted.
   limits: {
-    fileSize: MAX_FILE_BYTES,
     files: MAX_FILES_PER_ENTRY,
     fields: 10,
     fieldSize: 100 * 1024,
@@ -41,7 +41,6 @@ const upload = multer({
 }).array("files", MAX_FILES_PER_ENTRY);
 
 const MULTER_MESSAGES = {
-  LIMIT_FILE_SIZE: Number.isFinite(MAX_FILE_MB) ? `Each file must be ${MAX_FILE_MB} MB or smaller` : "File is too large",
   LIMIT_FILE_COUNT: `You can upload at most ${MAX_FILES_PER_ENTRY} files at a time`,
   LIMIT_UNEXPECTED_FILE: `You can upload at most ${MAX_FILES_PER_ENTRY} files at a time`,
 };
@@ -50,8 +49,7 @@ module.exports = (req, res, next) =>
   upload(req, res, (err) => {
     if (!err) return next();
     if (err instanceof multer.MulterError) {
-      const statusCode = err.code === "LIMIT_FILE_SIZE" ? 413 : 400;
-      return res.status(statusCode).json({ success: false, message: MULTER_MESSAGES[err.code] || err.message });
+      return res.status(400).json({ success: false, message: MULTER_MESSAGES[err.code] || err.message });
     }
     return res.status(err.statusCode || 400).json({ success: false, message: err.message || "Upload failed" });
   });

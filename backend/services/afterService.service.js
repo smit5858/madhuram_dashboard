@@ -62,7 +62,7 @@ const removeStagedFiles = async (files = []) => {
 };
 
 /**
- * Checks every staged file by extension, size and (where the type has one) magic bytes. Throws a
+ * Checks every staged file by extension, emptiness and (where the type has one) magic bytes. Throws a
  * 400 naming the first offending file. Returns the file descriptors to persist.
  */
 const validateStagedFiles = async (files = []) => {
