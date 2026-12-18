@@ -12,6 +12,7 @@ const describeEntry = (entry) => {
   if (entry.type === "PAYMENT") return `Payment${entry.paymentMethod ? ` - ${entry.paymentMethod}` : ""}`;
   if (entry.type === "MANUAL_DEBIT") return `Manual Debit${entry.note ? ` - ${entry.note}` : ""}`;
   if (entry.type === "DISCOUNT") return "Discount";
+  if (entry.type === "SETTLEMENT") return "Advance Settled";
   return `Adjustment${entry.note ? ` - ${entry.note}` : ""}`;
 };
 
@@ -129,7 +130,7 @@ function generateCustomerStatementPdf(customer, balance, entries, res) {
     // color so it isn't mistaken for either a sale debit or a received payment.
     const isDiscount = entry.type === "DISCOUNT";
     doc
-      .fillColor(isDiscount ? "#d97706" : amount < 0 ? "#e11d48" : "#059669")
+      .fillColor(isDiscount || entry.type === "SETTLEMENT" ? "#d97706" : amount < 0 ? "#e11d48" : "#059669")
       .text(`${isDiscount || amount < 0 ? "-" : "+"} Rs. ${Math.abs(amount).toLocaleString("en-IN")}`, x, y, { width: columns[3].width });
     doc.fillColor("black");
     y += entryHeight;

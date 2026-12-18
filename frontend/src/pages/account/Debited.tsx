@@ -2,12 +2,14 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { AlertTriangle, Edit2, Plus, RotateCcw, Search as SearchIcon, Users, Wallet } from "lucide-react";
+import { AlertTriangle, Edit2, Handshake, Plus, RotateCcw, Search as SearchIcon, Users, Wallet } from "lucide-react";
 import { Field, Form, Formik, useFormikContext } from "formik";
 import type { RootState } from "@/store/store";
 import customerLedgerService, { type DebtorFilters, type DebtorRow } from "@/services/customerLedger.service";
 import BalanceBadge from "@/shared/components/BalanceBadge";
 import ShareStatementMenu from "@/pages/customers/components/ShareStatementMenu";
+import SettleAdvanceModal from "@/pages/customers/components/SettleAdvanceModal";
+import { SETTLED_ROW_CLASS } from "@/shared/constants/settledRow";
 import DebitedFormModal from "./components/DebitedFormModal";
 import { useDebounce } from "@/hook/useDebounce";
 import { formatDisplayDate, getTodayISODate } from "@/shared/utils/date";
@@ -56,7 +58,9 @@ const FilterSync = ({ setAppliedFilters }: { setAppliedFilters: React.Dispatch<R
 // Account / Ledger system), latest transaction first — reuses the same central balance calc as the
 // Sells table and the Customer Ledger page (see customerLedger.service.js#getDebtors).
 const Debited = () => {
-  const { permissions } = useSelector((state: RootState) => state.auth);
+  const { permissions, role } = useSelector((state: RootState) => state.auth);
+  // Settle Advance is Admin/Account only, same as Discount — the backend enforces it.
+  const canSettle = role === "Admin" || role === "Account";
   const navigate = useNavigate();
   // Lets the Accounts dashboard's "Receivable" KPI land here on the matching tab (e.g. ?status=PENDING).
   const [searchParams] = useSearchParams();
@@ -73,6 +77,7 @@ const Debited = () => {
   const [appliedFilters, setAppliedFilters] = useState<DebtorFilters>({});
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingDebtor, setEditingDebtor] = useState<DebtorRow | null>(null);
+  const [settlingDebtor, setSettlingDebtor] = useState<DebtorRow | null>(null);
   const queryFilters = useMemo<DebtorFilters>(() => ({ ...appliedFilters, status: statusTab }), [appliedFilters, statusTab]);
 
   // Infinite feed: the first batch loads up front and the next one loads when the list is
@@ -245,7 +250,10 @@ const Debited = () => {
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {debtors.map((debtor, idx) => (
-                  <tr key={debtor.id} className="hover:bg-gray-50">
+                  <tr
+                    key={debtor.id}
+                    className={debtor.balance.status !== "PENDING" && debtor.totalSettled > 0 ? SETTLED_ROW_CLASS : "hover:bg-gray-50"}
+                  >
                     <td className="px-4 py-3 whitespace-nowrap text-gray-500">{idx + 1}</td>
                     <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">{debtor.name}</td>
                     <td className="px-4 py-3 font-mono text-gray-700 whitespace-nowrap">{formatPhoneDisplay(debtor.phone)}</td>
@@ -255,7 +263,12 @@ const Debited = () => {
                     <td className="px-4 py-3 whitespace-nowrap">
                       <BalanceBadge balance={debtor.balance} />
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap text-gray-600">{debtor.balance.label}</td>
+                    <td className="px-4 py-3 whitespace-nowrap text-gray-600">
+                      {debtor.balance.label}
+                      {debtor.balance.status !== "PENDING" && debtor.totalSettled > 0 && (
+                        <div className="text-[11px] font-semibold text-amber-600">₹{debtor.totalSettled.toLocaleString("en-IN")} advance settled</div>
+                      )}
+                    </td>
                     <td className="px-4 py-3 whitespace-nowrap text-gray-600">
                       {debtor.lastTransactionDate ? formatDisplayDate(debtor.lastTransactionDate) : "—"}
                     </td>
@@ -269,6 +282,16 @@ const Debited = () => {
                         >
                           <Wallet className="h-4 w-4" />
                         </button>
+                        {pagePermission.canCreate && canSettle && debtor.balance.status === "ADVANCE" && (
+                          <button
+                            type="button"
+                            onClick={() => setSettlingDebtor(debtor)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-100"
+                            title="Settle advance"
+                          >
+                            <Handshake className="h-3.5 w-3.5" /> Settle
+                          </button>
+                        )}
                         {/* Only editable here when this customer has a manually-added record —
                             balance built up purely from sales/payments has nothing this form can
                             edit (see Debited.tsx's Add form / customerLedger.service.js#getDebtors). */}
@@ -306,6 +329,14 @@ const Debited = () => {
       </div>
 
       {isAddModalOpen && <DebitedFormModal onClose={() => setIsAddModalOpen(false)} />}
+      {settlingDebtor && (
+        <SettleAdvanceModal
+          customerId={settlingDebtor.id}
+          customerName={settlingDebtor.name}
+          advanceAmount={settlingDebtor.balance.amount}
+          onClose={() => setSettlingDebtor(null)}
+        />
+      )}
       {editingDebtor && <DebitedFormModal debtor={editingDebtor} onClose={() => setEditingDebtor(null)} />}
     </div>
   );

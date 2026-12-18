@@ -11,7 +11,7 @@ export interface LedgerEntry {
     invoiceNumber?: string;
     items?: { id: number; quantity: number; sellingPrice: number | string; fulfillmentStatus?: string; Product?: { id: number; name: string } | null }[];
   } | null;
-  type: "SALE" | "PAYMENT" | "ADJUSTMENT" | "MANUAL_DEBIT" | "DISCOUNT";
+  type: "SALE" | "PAYMENT" | "ADJUSTMENT" | "MANUAL_DEBIT" | "DISCOUNT" | "SETTLEMENT";
   amount: number;
   paymentMethod?: LedgerPaymentMethod | null;
   /** Legacy single-account fields — superseded by `bankPayments` (amount per bank), kept for
@@ -113,6 +113,14 @@ const recordDiscount = (customerId: number, data: RecordDiscountPayload) =>
     data
   );
 
+// "Settle Advance" — lowers the customer's advance by this amount (no Income/Expense entry),
+// see customerLedger.controller.js#settleAdvance.
+const settleAdvance = (customerId: number, data: { amount: number }) =>
+  httpService.post<{ success: boolean; message: string; data: { entry: LedgerEntry; balance: LedgerBalance } }>(
+    `/customers/${customerId}/ledger/settlements`,
+    data
+  );
+
 export interface ManualDebitEntry {
   id: number;
   amount: number;
@@ -129,6 +137,8 @@ export interface DebtorRow {
   balance: LedgerBalance;
   totalPurchase: number;
   totalPaid: number;
+  /** Advance closed out via "Settle Advance" — 0 if never settled. */
+  totalSettled: number;
   lastTransactionDate: string | null;
   /** This customer's own manually-added debit (Debited's Add form), if any — the record the
    *  main table's Edit action targets. Null if their balance comes only from sales/payments. */
@@ -178,6 +188,7 @@ export default {
   downloadStatementPdf,
   recordManualDebit,
   recordDiscount,
+  settleAdvance,
   getDebtors,
   getReceivableTotals,
 };

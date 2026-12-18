@@ -3,12 +3,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { useNavigate, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
-import { ArrowLeft, Plus, Edit2, Trash2, BadgePercent } from "lucide-react";
+import { ArrowLeft, Plus, Edit2, Trash2, BadgePercent, Handshake } from "lucide-react";
 import { type RootState } from "@/store/store";
 import customerLedgerService, { type LedgerEntry } from "@/services/customerLedger.service";
 import BalanceBadge from "@/shared/components/BalanceBadge";
 import LedgerPaymentModal from "./components/LedgerPaymentModal";
 import LedgerDiscountModal from "./components/LedgerDiscountModal";
+import SettleAdvanceModal from "./components/SettleAdvanceModal";
+import { SETTLED_ROW_CLASS } from "@/shared/constants/settledRow";
 import DeleteLedgerEntryModal from "./components/DeleteLedgerEntryModal";
 import ShareStatementMenu from "./components/ShareStatementMenu";
 import SaleItemsModal from "./components/SaleItemsModal";
@@ -25,6 +27,7 @@ const describeEntry = (entry: LedgerEntry) => {
   if (entry.type === "PAYMENT") return `Payment${entry.paymentMethod ? ` - ${entry.paymentMethod}` : ""}`;
   if (entry.type === "MANUAL_DEBIT") return `Manual Debit${entry.note ? ` - ${entry.note}` : ""}`;
   if (entry.type === "DISCOUNT") return "Discount";
+  if (entry.type === "SETTLEMENT") return "Advance Settled";
   return `Adjustment${entry.note ? ` - ${entry.note}` : ""}`;
 };
 
@@ -41,6 +44,7 @@ const CustomerLedger = () => {
 
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isDiscountModalOpen, setIsDiscountModalOpen] = useState(false);
+  const [isSettleModalOpen, setIsSettleModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<LedgerEntry | null>(null);
   const [editingDiscount, setEditingDiscount] = useState<LedgerEntry | null>(null);
   const [deletingEntry, setDeletingEntry] = useState<LedgerEntry | null>(null);
@@ -115,6 +119,15 @@ const CustomerLedger = () => {
         <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Transaction History</h2>
         <div className="flex items-center gap-2">
           <ShareStatementMenu customerId={id} customerName={customer.name} customerPhone={customer.phone} balance={balance} />
+          {canManage && balance.status === "ADVANCE" && (
+            <button
+              type="button"
+              onClick={() => setIsSettleModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-700 transition hover:bg-amber-100 active:scale-[0.98]"
+            >
+              <Handshake className="h-4 w-4" /> Settle Advance
+            </button>
+          )}
           {canManage && pendingAmount > 0 && (
             <button
               type="button"
@@ -157,7 +170,7 @@ const CustomerLedger = () => {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {latestFirstEntries.map((entry, index) => (
-                  <tr key={entry.id} className="hover:bg-slate-50/70 transition-colors">
+                  <tr key={entry.id} className={`transition-colors ${entry.type === "SETTLEMENT" ? SETTLED_ROW_CLASS : "hover:bg-slate-50/70"}`}>
                     <td className="px-4 py-3.5 font-mono text-slate-400">{index + 1}</td>
                     <td className="px-4 py-3.5 whitespace-nowrap">{formatDisplayDate(entry.transactionDate)}</td>
                     <td className="px-4 py-3.5">
@@ -182,7 +195,7 @@ const CustomerLedger = () => {
                         in its own color so it reads as neither a sale nor a received payment. */}
                     <td
                       className={`px-4 py-3.5 text-right font-bold whitespace-nowrap ${
-                        entry.type === "DISCOUNT" ? "text-amber-600" : entry.amount < 0 ? "text-rose-600" : "text-emerald-600"
+                        entry.type === "DISCOUNT" || entry.type === "SETTLEMENT" ? "text-amber-600" : entry.amount < 0 ? "text-rose-600" : "text-emerald-600"
                       }`}
                     >
                       {entry.type === "DISCOUNT" || entry.amount < 0 ? "-" : "+"}₹{Math.abs(entry.amount).toLocaleString("en-IN")}
@@ -198,7 +211,7 @@ const CustomerLedger = () => {
                               modal's. */}
                           {/* A discount's amount isn't editable (the backend rejects it) — delete and
                               re-apply — but its note is, via the Discount modal's edit mode. */}
-                          {canManage && entry.type !== "MANUAL_DEBIT" && (
+                          {canManage && entry.type !== "MANUAL_DEBIT" && entry.type !== "SETTLEMENT" && (
                             <button
                               onClick={() => (entry.type === "DISCOUNT" ? setEditingDiscount(entry) : setEditingEntry(entry))}
                               className="rounded p-1 text-blue-600 hover:bg-blue-50 transition"
@@ -237,6 +250,15 @@ const CustomerLedger = () => {
           customerName={customer.name}
           pendingAmount={pendingAmount}
           onClose={() => setIsDiscountModalOpen(false)}
+        />
+      )}
+
+      {isSettleModalOpen && (
+        <SettleAdvanceModal
+          customerId={id}
+          customerName={customer.name}
+          advanceAmount={balance.amount}
+          onClose={() => setIsSettleModalOpen(false)}
         />
       )}
 

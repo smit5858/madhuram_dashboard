@@ -415,6 +415,58 @@ const recordDiscount = async ({ customerId, amount, transactionDate, note, userI
   );
 };
 
+// "Settle Advance" — closes out part or all of a customer's advance. Stored as a negative
+// SETTLEMENT entry; like a discount it is never mirrored into Income/Expense. Must run inside a
+// transaction: the customer row is locked so two concurrent settlements can't both pass the
+// "not more than the advance" check against the same stale balance.
+const settleAdvance = async ({ customerId, amount, userId }, { transaction } = {}) => {
+  const parsedAmount = Math.round(Number(amount) * 100) / 100;
+  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    const err = new Error("Settled amount must be greater than 0");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  await Customer.findByPk(customerId, { transaction, lock: !!transaction });
+
+  // Same double-submission defense as recordDiscount above.
+  const recentDuplicate = await CustomerLedgerEntry.findOne({
+    where: {
+      customerId,
+      type: "SETTLEMENT",
+      amount: -parsedAmount,
+      createdAt: { [Op.gte]: new Date(Date.now() - 10000) },
+    },
+    order: [["createdAt", "DESC"]],
+    transaction,
+  });
+  if (recentDuplicate) return recentDuplicate;
+
+  const balance = await getCustomerBalance(customerId, { transaction });
+  if (balance.status !== "ADVANCE") {
+    const err = new Error("This customer has no advance amount to settle");
+    err.statusCode = 400;
+    throw err;
+  }
+  if (parsedAmount - balance.amount > 0.001) {
+    const err = new Error(`Settled amount cannot be more than the advance (₹${balance.amount.toLocaleString("en-IN")})`);
+    err.statusCode = 400;
+    throw err;
+  }
+
+  return CustomerLedgerEntry.create(
+    {
+      customerId,
+      saleId: null,
+      type: "SETTLEMENT",
+      amount: -parsedAmount,
+      transactionDate: todayDateOnly(),
+      createdBy: userId || null,
+    },
+    { transaction }
+  );
+};
+
 const entryIncludes = [
   {
     model: Sale,
@@ -475,6 +527,13 @@ const updateEntry = async (
   if (!entry) {
     const err = new Error("Ledger entry not found");
     err.statusCode = 404;
+    throw err;
+  }
+
+  // A settlement's amount is the advance at the time it was settled — never editable.
+  if (entry.type === "SETTLEMENT") {
+    const err = new Error("A settlement cannot be edited — delete it and settle the advance again");
+    err.statusCode = 400;
     throw err;
   }
 
@@ -646,6 +705,17 @@ const getDebtors = async ({ search, startDate, endDate, page, limit, status } = 
         raw: true,
       })
     : [];
+  // Total advance settled per page row, so the list can highlight those customers.
+  const settlementRows = pageIds.length
+    ? await CustomerLedgerEntry.findAll({
+        where: { customerId: { [Op.in]: pageIds }, type: "SETTLEMENT" },
+        attributes: ["customerId", [sequelize.fn("SUM", sequelize.col("amount")), "total"]],
+        group: ["customerId"],
+        raw: true,
+      })
+    : [];
+  const settledMap = new Map(settlementRows.map((row) => [row.customerId, Math.abs(parseFloat(row.total) || 0)]));
+
   const manualDebitMap = new Map();
   for (const row of manualDebitRows) {
     if (!manualDebitMap.has(row.customerId)) manualDebitMap.set(row.customerId, row);
@@ -655,6 +725,7 @@ const getDebtors = async ({ search, startDate, endDate, page, limit, status } = 
     const manualDebitRow = manualDebitMap.get(c.id);
     return {
       ...c,
+      totalSettled: settledMap.get(c.id) || 0,
       manualDebitEntry: manualDebitRow
         ? {
             id: manualDebitRow.id,
@@ -724,6 +795,7 @@ module.exports = {
   recordAdjustment,
   recordManualDebit,
   recordDiscount,
+  settleAdvance,
   getCustomerLedger,
   findEntryByPaymentId,
   updateEntry,

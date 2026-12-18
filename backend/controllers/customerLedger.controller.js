@@ -154,6 +154,29 @@ exports.recordDiscount = async (req, res) => {
   }
 };
 
+// POST /customers/:id/ledger/settlements — "Settle Advance", Admin/Account only. Lowers the
+// customer's advance by the given amount, in the ledger only: like recordDiscount, no Income/Expense entry is
+// created and no daily-balance recalculation is needed.
+exports.settleAdvance = async (req, res) => {
+  try {
+    if (!isLedgerManager(req.user.roleName)) {
+      return res.status(403).json({ success: false, message: "Forbidden: only Admin or Account can settle an advance" });
+    }
+
+    const customer = await Customer.findByPk(req.params.id);
+    if (!customer) return res.status(404).json({ success: false, message: "Customer not found" });
+
+    const entry = await sequelize.transaction((transaction) =>
+      customerLedgerService.settleAdvance({ customerId: customer.id, amount: req.body?.amount, userId: req.user.id }, { transaction })
+    );
+
+    const balance = await customerLedgerService.getCustomerBalance(customer.id);
+    return res.status(201).json({ success: true, message: "Advance settled successfully", data: { entry, balance } });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
 // PUT /customers/:id/ledger/entries/:entryId — edit an entry (spec §20), Admin/Account only.
 exports.updateEntry = async (req, res) => {
   try {

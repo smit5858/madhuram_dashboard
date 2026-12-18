@@ -40,8 +40,10 @@ const CustomerLedgerEntry = sequelize.define(
     // ever picking up an unrelated system-generated correction entry. DISCOUNT = a discount given
     // to the customer from the Ledger page (stored positive, so it reduces pending like a credit)
     // — deliberately NOT money received, so it never creates an Income/Expense entry.
+    // SETTLEMENT = part or all of the customer's advance closed out (stored negative) — like DISCOUNT,
+    // never mirrored into Income/Expense.
     type: {
-      type: DataTypes.ENUM("SALE", "PAYMENT", "ADJUSTMENT", "MANUAL_DEBIT", "DISCOUNT"),
+      type: DataTypes.ENUM("SALE", "PAYMENT", "ADJUSTMENT", "MANUAL_DEBIT", "DISCOUNT", "SETTLEMENT"),
       allowNull: false,
     },
     // Signed. SALE rows are negative, PAYMENT rows are positive — balance is a plain SUM().

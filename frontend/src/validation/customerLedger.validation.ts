@@ -89,6 +89,17 @@ export const createDiscountSchema = (pendingAmount: number) =>
 
 export type DiscountFormValues = z.infer<ReturnType<typeof createDiscountSchema>>;
 
+// "Settle Advance" — capped at the customer's current advance (the backend re-checks this against
+// the live balance; see customerLedger.service.js#settleAdvance).
+export const createSettleAdvanceSchema = (advanceAmount: number) =>
+  z.object({
+    amount: amountField.refine((val) => Number(val) <= advanceAmount, {
+      message: `Settled amount cannot be more than the advance (₹${advanceAmount.toLocaleString("en-IN")})`,
+    }),
+  });
+
+export type SettleAdvanceFormValues = z.infer<ReturnType<typeof createSettleAdvanceSchema>>;
+
 // Editing an existing discount — only its note can change (the backend rejects any other field,
 // see customerLedger.service.js#updateEntry), so the amount isn't re-validated here.
 export const editDiscountSchema = z.object({

@@ -17,6 +17,7 @@ import { pendingBillAccountPath } from "@/routes/routing";
 import PendingBillFormModal from "./components/PendingBillFormModal";
 import PendingBillAccountPaymentModal from "./components/PendingBillAccountPaymentModal";
 import useUnreadHighlight, { UNREAD_ROW_CLASS } from "@/hook/useUnreadHighlight";
+import { SETTLED_ROW_CLASS } from "@/shared/constants/settledRow";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -250,7 +251,11 @@ const PendingBill = () => {
                 {accounts.map((account, idx) => (
                   <tr
                     key={account.accountKey}
-                    className={account.billIds?.some((id) => isUnread("pendingBill", id)) ? UNREAD_ROW_CLASS : "hover:bg-gray-50"}
+                    className={account.billIds?.some((id) => isUnread("pendingBill", id))
+                      ? UNREAD_ROW_CLASS
+                      : account.status === "SETTLED" && account.totalSettled > 0
+                        ? SETTLED_ROW_CLASS
+                        : "hover:bg-gray-50"}
                   >
                     <td className="px-4 py-3 whitespace-nowrap text-gray-500">{(meta.page - 1) * meta.limit + idx + 1}</td>
                     <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">
@@ -267,6 +272,9 @@ const PendingBill = () => {
                     <td className="px-4 py-3 whitespace-nowrap text-emerald-600">{formatCurrency(account.totalPaid)}</td>
                     <td className={`px-4 py-3 whitespace-nowrap font-semibold ${account.outstanding > 0 ? "text-rose-600" : "text-slate-500"}`}>
                       {formatCurrency(account.outstanding)}
+                      {account.status === "SETTLED" && account.totalSettled > 0 && (
+                        <div className="text-[11px] font-semibold text-amber-600">{formatCurrency(account.totalSettled)} settled</div>
+                      )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap text-gray-600">
                       {account.lastTransactionDate ? formatDisplayDate(account.lastTransactionDate) : "—"}

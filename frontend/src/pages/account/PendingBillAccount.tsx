@@ -14,6 +14,7 @@ import PendingBillPaymentFormModal from "./components/PendingBillPaymentFormModa
 import PendingBillAccountPaymentModal from "./components/PendingBillAccountPaymentModal";
 import PendingBillSettleModal from "./components/PendingBillSettleModal";
 import useUnreadHighlight, { UNREAD_ROW_CLASS } from "@/hook/useUnreadHighlight";
+import { SETTLED_ROW_CLASS } from "@/shared/constants/settledRow";
 
 interface ApiErrorLike {
   response?: { status?: number; data?: { message?: string } };
@@ -327,7 +328,7 @@ const PendingBillAccount = () => {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {transactions.map((t, index) => (
-                  <tr key={t.id} className={`transition-colors ${isUnread("pendingBill", t.billId) ? UNREAD_ROW_CLASS : "hover:bg-slate-50/70"}`}>
+                  <tr key={t.id} className={`transition-colors ${t.type === "SETTLEMENT" ? SETTLED_ROW_CLASS : isUnread("pendingBill", t.billId) ? UNREAD_ROW_CLASS : "hover:bg-slate-50/70"}`}>
                     <td className="px-4 py-3.5 font-mono text-slate-400">{index + 1}</td>
                     <td className="px-4 py-3.5 whitespace-nowrap">{formatDisplayDate(t.date)}</td>
                     <td className="px-4 py-3.5 whitespace-nowrap font-semibold">{t.type === "BILL" ? "Bill" : t.type === "SETTLEMENT" ? "Settlement" : "Payment"}</td>
