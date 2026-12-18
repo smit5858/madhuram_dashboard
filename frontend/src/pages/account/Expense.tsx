@@ -407,7 +407,7 @@ const Expense = () => {
                       <td className="px-4 py-3 text-gray-800 whitespace-nowrap">{entry.creator?.name || "—"}</td>
                     )}
                     <td className="px-4 py-3 font-semibold text-gray-900 whitespace-nowrap">{formatCurrency(entry.amount)}</td>
-                    <td className="px-4 py-3 whitespace-nowrap text-gray-500">{formatDisplayDate(entry.entryDate)}</td>
+                    <td className="px-4 py-3 whitespace-nowrap text-gray-500">{formatDisplayDate(entry.createdAt)}</td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <ExpenseStatusBadge status={entry.status} />
                     </td>
