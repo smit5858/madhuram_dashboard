@@ -26,6 +26,14 @@ import customerService, {
 import { useDebounce } from "@/hook/useDebounce";
 import { formatDisplayDate } from "@/shared/utils/date";
 import { normalizePhoneDigits, formatPhoneDisplay } from "@/shared/utils/phone";
+import CustomerTypeFields from "@/shared/components/CustomerTypeFields";
+import {
+  EMPTY_CUSTOMER_TYPE_VALUE,
+  formatCustomerType,
+  toCustomerTypePayload,
+  toCustomerTypeValue,
+  type CustomerTypeValue,
+} from "@/shared/constants/customerType";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -106,6 +114,7 @@ const Customers = () => {
   const [formCity, setFormCity] = useState("");
   const [formPincode, setFormPincode] = useState("");
   const [formNotes, setFormNotes] = useState("");
+  const [formCustomerType, setFormCustomerType] = useState<CustomerTypeValue>(EMPTY_CUSTOMER_TYPE_VALUE);
 
   // Phone input caret preservation (see FormikPhoneInput for the same pattern)
   const formPhoneInputRef = useRef<HTMLInputElement>(null);
@@ -166,6 +175,7 @@ const Customers = () => {
     setFormCity("");
     setFormPincode("");
     setFormNotes("");
+    setFormCustomerType(EMPTY_CUSTOMER_TYPE_VALUE);
     setSelectedCustomer(null);
   };
 
@@ -183,6 +193,7 @@ const Customers = () => {
     setFormCity(customer.city || "");
     setFormPincode(customer.pincode || "");
     setFormNotes(customer.notes || "");
+    setFormCustomerType(toCustomerTypeValue(customer.customerType, customer.customerCategory));
     setIsFormModalOpen(true);
   };
 
@@ -221,6 +232,7 @@ const Customers = () => {
       city: formCity.trim() || undefined,
       pincode: formPincode.trim() || undefined,
       notes: formNotes.trim() || undefined,
+      ...toCustomerTypePayload(formCustomerType),
     };
 
     if (selectedCustomer?.id) {
@@ -390,6 +402,7 @@ const Customers = () => {
                   <th className="px-4 py-3.5 whitespace-nowrap">Sr.</th>
                   <th className="px-4 py-3.5 whitespace-nowrap">Customer Name</th>
                   <th className="px-4 py-3.5 whitespace-nowrap">Phone Number</th>
+                  <th className="px-4 py-3.5 whitespace-nowrap">Customer Type</th>
                   <th className="px-4 py-3.5 whitespace-nowrap">City</th>
                   <th className="px-4 py-3.5 whitespace-nowrap">Address</th>
                   <th className="px-4 py-3.5 whitespace-nowrap">Pincode</th>
@@ -420,6 +433,22 @@ const Customers = () => {
                         <Phone className="h-3 w-3" />
                         {formatPhoneDisplay(customer.phone)}
                       </span>
+                    </td>
+
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      {customer.customerType ? (
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                            customer.customerType === "Dealer"
+                              ? "bg-purple-50 text-purple-700 border border-purple-100"
+                              : "bg-emerald-50 text-emerald-700 border border-emerald-100"
+                          }`}
+                        >
+                          {formatCustomerType(customer.customerType, customer.customerCategory)}
+                        </span>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
                     </td>
 
                     <td className="px-4 py-3.5 whitespace-nowrap">
@@ -591,6 +620,10 @@ const Customers = () => {
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <CustomerTypeFields value={formCustomerType} onChange={setFormCustomerType} />
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     City
@@ -702,6 +735,12 @@ const Customers = () => {
                 <div>
                   <span className="text-slate-400 font-medium block">City:</span>
                   <span className="text-slate-800 font-semibold">{selectedCustomer.city || "—"}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-medium block">Customer Type:</span>
+                  <span className="text-slate-800 font-semibold">
+                    {formatCustomerType(selectedCustomer.customerType, selectedCustomer.customerCategory) || "—"}
+                  </span>
                 </div>
                 <div>
                   <span className="text-slate-400 font-medium block">Pincode:</span>

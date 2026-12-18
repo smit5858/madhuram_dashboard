@@ -1,6 +1,7 @@
 import httpService from "./http-service";
 import type { LedgerBalance } from "@/shared/utils/ledgerBalance";
 import type { ProductType } from "@/shared/enum/product-type";
+import type { CustomerType } from "@/shared/constants/customerType";
 
 export interface SaleItemData {
   id?: number;
@@ -156,6 +157,8 @@ export interface SaleData {
     address?: string;
     city?: string;
     pincode?: string;
+    customerType?: CustomerType | null;
+    customerCategory?: string | null;
   };
   createdAt?: string;
   updatedAt?: string;
@@ -259,6 +262,9 @@ export interface CreateSalePayload {
   customerId?: number;
   customerName: string;
   customerNumber?: string;
+  /** Dealer / Regular — saved on the customer (created or found by phone), not on the sale. */
+  customerType?: CustomerType;
+  customerCategory?: string | null;
   /** The order's initial payment(s) — one entry per method (e.g. part Cash, part UPI). Omit or
    *  leave empty for an order with nothing collected yet. collectedAmount is derived as the sum. */
   payments?: PaymentEntry[];
@@ -341,7 +347,14 @@ const getSaleById = (id: number) =>
 const createSale = (data: CreateSalePayload) =>
   httpService.post<{ success: boolean; message: string; data: SaleData }>("/sells", data);
 
-const updateSale = (id: number, data: Omit<Partial<SaleData>, "payments"> & { payments?: PaymentEntry[] }) =>
+const updateSale = (
+  id: number,
+  data: Omit<Partial<SaleData>, "payments"> & {
+    payments?: PaymentEntry[];
+    customerType?: CustomerType;
+    customerCategory?: string | null;
+  }
+) =>
   httpService.put<{ success: boolean; message: string; data: SaleData }>(`/sells/${id}`, data);
 
 const cancelSale = (id: number, payload: CancelSalePayload) =>

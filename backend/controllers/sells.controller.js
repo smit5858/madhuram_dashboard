@@ -9,6 +9,7 @@ const { canViewAllRecords } = require("../helper/permissionScope");
 const { syncIncomeForSaleUpdate } = require("../services/incomeSync.service");
 const { recalculateDay } = require("../services/dailyBalance.service");
 const customerLedgerService = require("../services/customerLedger.service");
+const { normalizeCustomerType } = require("../helper/customerType");
 
 // Attaches each sale's live customer-account balance (advance/pending, carried across ALL of
 // that customer's sales — not this sale's own pendingAmount) as `customerLedgerBalance`. One
@@ -159,7 +160,7 @@ exports.getSales = async (req, res) => {
     const { count, rows } = await Sale.findAndCountAll({
       where,
       include: [
-        { model: Customer, as: "customer", attributes: ["id", "name", "phone", "email", "address", "city", "pincode"] },
+        { model: Customer, as: "customer", attributes: ["id", "name", "phone", "email", "address", "city", "pincode", "customerType", "customerCategory"] },
         {
           model: SaleItem,
           as: "items",
@@ -207,7 +208,7 @@ exports.exportSales = async (req, res) => {
     const sales = await Sale.findAll({
       where,
       include: [
-        { model: Customer, as: "customer", attributes: ["id", "name", "phone", "email", "address", "city", "pincode"] },
+        { model: Customer, as: "customer", attributes: ["id", "name", "phone", "email", "address", "city", "pincode", "customerType", "customerCategory"] },
         {
           model: SaleItem,
           as: "items",
@@ -329,7 +330,7 @@ exports.getSaleById = async (req, res) => {
 
     const sale = await Sale.findByPk(id, {
       include: [
-        { model: Customer, as: "customer", attributes: ["id", "name", "phone", "email", "address", "city", "pincode"] },
+        { model: Customer, as: "customer", attributes: ["id", "name", "phone", "email", "address", "city", "pincode", "customerType", "customerCategory"] },
         {
           model: SaleItem,
           as: "items",
@@ -445,7 +446,17 @@ exports.updateSale = async (req, res) => {
       to,
       courierName,
       courierCharge,
+      customerType,
+      customerCategory,
     } = req.body || {};
+
+    let typeFields;
+    try {
+      typeFields = normalizeCustomerType(customerType, customerCategory);
+    } catch (typeErr) {
+      await t.rollback();
+      return res.status(400).json({ success: false, message: typeErr.message });
+    }
 
     const sale = await Sale.findByPk(id, { transaction: t, lock: true });
     if (!sale) {
@@ -465,6 +476,10 @@ exports.updateSale = async (req, res) => {
     if (city !== undefined) sale.city = city;
     if (fromAddress !== undefined) sale.fromAddress = fromAddress;
     if (pincode !== undefined) sale.pincode = pincode;
+    // Dealer / Regular lives on the customer, not the sale — save it on the linked customer.
+    if (typeFields && sale.customerId) {
+      await Customer.update(typeFields, { where: { id: sale.customerId }, transaction: t });
+    }
     // Cancelling (or un-cancelling) must go through PATCH /sells/:id/cancel so stock, courier,
     // accounts and the audit log change together — a plain status edit would skip all of that.
     if (status !== undefined && status !== sale.status && (status === "CANCELLED" || sale.status === "CANCELLED")) {

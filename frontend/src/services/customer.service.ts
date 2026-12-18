@@ -1,4 +1,5 @@
 import httpService from "./http-service";
+import type { CustomerType } from "@/shared/constants/customerType";
 
 export interface CustomerData {
   id?: number;
@@ -9,6 +10,8 @@ export interface CustomerData {
   city?: string | null;
   pincode?: string | null;
   notes?: string | null;
+  customerType?: CustomerType | null;
+  customerCategory?: string | null;
   isActive?: boolean;
   createdBy?: number;
   creator?: {
@@ -37,6 +40,8 @@ export interface CreateCustomerPayload {
   city?: string;
   pincode?: string;
   notes?: string;
+  customerType?: CustomerType;
+  customerCategory?: string | null;
 }
 
 export interface CustomerFilters {

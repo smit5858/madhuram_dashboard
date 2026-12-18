@@ -42,6 +42,13 @@ import { FEED_BATCH_SIZE } from "@/shared/constants/pagination";
 import { flattenUniqueById, getNextPageParam } from "@/shared/utils/pagination";
 import InfiniteScrollFooter from "@/shared/components/InfiniteScrollFooter";
 import TodayFilterButton from "@/shared/components/TodayFilterButton";
+import CustomerTypeFields from "@/shared/components/CustomerTypeFields";
+import {
+  EMPTY_CUSTOMER_TYPE_VALUE,
+  toCustomerTypePayload,
+  toCustomerTypeValue,
+  type CustomerTypeValue,
+} from "@/shared/constants/customerType";
 
 interface FormItem {
   /** Set only for a line that already exists as a SaleItem on the backend (populated when
@@ -381,6 +388,8 @@ const Sells = () => {
 
   const [customerName, setCustomerName] = useState("");
   const [customerNumber, setCustomerNumber] = useState("");
+  // Dealer / Regular (+ business type for Regular) — saved on the customer, not the sale.
+  const [customerTypeValue, setCustomerTypeValue] = useState<CustomerTypeValue>(EMPTY_CUSTOMER_TYPE_VALUE);
   // Phone input caret preservation (see FormikPhoneInput for the same pattern)
   const customerNumberInputRef = useRef<HTMLInputElement>(null);
   const customerNumberCaretDigitsRef = useRef<number | null>(null);
@@ -517,6 +526,9 @@ const Sells = () => {
             if (exactMatch.city) setCity(exactMatch.city);
             if (exactMatch.address) setFromAddress(exactMatch.address);
             if (exactMatch.pincode) setPincode(exactMatch.pincode);
+            if (exactMatch.customerType) {
+              setCustomerTypeValue(toCustomerTypeValue(exactMatch.customerType, exactMatch.customerCategory));
+            }
           } else if (cleanPhone.length >= 10) {
             setCustomerId(null);
             setCustomerLookupStatus("not_found");
@@ -553,6 +565,7 @@ const Sells = () => {
     if (cust.city) setCity(cust.city);
     if (cust.address) setFromAddress(cust.address);
     if (cust.pincode) setPincode(cust.pincode);
+    if (cust.customerType) setCustomerTypeValue(toCustomerTypeValue(cust.customerType, cust.customerCategory));
     setCustomerLookupStatus("found");
     setFoundCustomerInfo(cust.name);
     setShowSuggestions(false);
@@ -778,6 +791,7 @@ const Sells = () => {
     setShowSuggestions(false);
     setCustomerName("");
     setCustomerNumber("");
+    setCustomerTypeValue(EMPTY_CUSTOMER_TYPE_VALUE);
     setPlatform(PLATFORM_OPTIONS[0] || PLATFORM_OTHER);
     setOtherPlatformName("");
     setTo("Madhuram Motor");
@@ -815,6 +829,7 @@ const Sells = () => {
     setShowSuggestions(false);
     setCustomerName(sale.customerName || "");
     setCustomerNumber(sale.customerNumber || "");
+    setCustomerTypeValue(toCustomerTypeValue(sale.customer?.customerType, sale.customer?.customerCategory));
     const savedPlatform = sale.platform || "";
     const platformIsOther =
       !!savedPlatform && savedPlatform !== PLATFORM_REPEAT && !dynamicPlatformNames.includes(savedPlatform);
@@ -1172,6 +1187,7 @@ const Sells = () => {
           customerId: customerId || undefined,
           customerName: customerName.trim(),
           customerNumber: customerNumber || undefined,
+          ...toCustomerTypePayload(customerTypeValue),
           platform: resolvedPlatform,
           to: to || "Madhuram Motor",
           courierName: resolvedCourierName || undefined,
@@ -1238,6 +1254,7 @@ const Sells = () => {
       customerId: customerId || undefined,
       customerName: customerName.trim(),
       customerNumber: customerNumber || undefined,
+      ...toCustomerTypePayload(customerTypeValue),
       platform: resolvedPlatform,
       to: to || "Madhuram Motor",
       courierName: resolvedCourierName || undefined,
@@ -2060,6 +2077,8 @@ const Sells = () => {
                       className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-[#3d6fe0] focus:bg-white focus:outline-none"
                     />
                   </div>
+
+                  <CustomerTypeFields value={customerTypeValue} onChange={setCustomerTypeValue} />
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">

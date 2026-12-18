@@ -37,6 +37,17 @@ const Customer = sequelize.define(
       type: DataTypes.TEXT,
       allowNull: true,
     },
+    // Dealer / Regular — nullable so customers saved before this field existed stay valid.
+    // See helper/customerType.js.
+    customerType: {
+      type: DataTypes.ENUM("Dealer", "Regular"),
+      allowNull: true,
+    },
+    // Regular customers only: Workshop, Key Maker, ECU Repairing, or free text typed under "Other".
+    customerCategory: {
+      type: DataTypes.STRING,
+      allowNull: true,
+    },
     isActive: {
       type: DataTypes.BOOLEAN,
       defaultValue: true,

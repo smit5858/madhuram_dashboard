@@ -2,6 +2,7 @@ const { Customer, Sale, User, Notification } = require("../models");
 const { Op } = require("sequelize");
 const dayjs = require("dayjs");
 const { getIO } = require("../socket");
+const { normalizeCustomerType } = require("../helper/customerType");
 
 // GET /customers
 exports.getCustomers = async (req, res) => {
@@ -81,7 +82,7 @@ exports.getCustomerByPhone = async (req, res) => {
           { phone: { [Op.like]: `%${cleanPhone.slice(-10)}` } },
         ],
       },
-      attributes: ["id", "name", "phone", "email", "address", "city", "pincode", "notes", "createdAt"],
+      attributes: ["id", "name", "phone", "email", "address", "city", "pincode", "notes", "customerType", "customerCategory", "createdAt"],
     });
 
     if (!customer) {
@@ -130,7 +131,7 @@ exports.getCustomerById = async (req, res) => {
 exports.createCustomer = async (req, res) => {
   try {
     const user = req.user;
-    const { name, phone, email, address, city, pincode, notes } = req.body || {};
+    const { name, phone, email, address, city, pincode, notes, customerType, customerCategory } = req.body || {};
 
     if (!name || !name.trim()) {
       return res.status(400).json({ success: false, message: "Customer name is required" });
@@ -140,6 +141,13 @@ exports.createCustomer = async (req, res) => {
     }
 
     const trimmedPhone = phone.trim();
+
+    let typeFields;
+    try {
+      typeFields = normalizeCustomerType(customerType, customerCategory);
+    } catch (typeErr) {
+      return res.status(400).json({ success: false, message: typeErr.message });
+    }
 
     // Check duplicate phone
     const existing = await Customer.findOne({ where: { phone: trimmedPhone } });
@@ -159,6 +167,7 @@ exports.createCustomer = async (req, res) => {
       city: city ? city.trim() : null,
       pincode: pincode ? pincode.trim() : null,
       notes: notes ? notes.trim() : null,
+      ...(typeFields || {}),
       createdBy: user ? user.id : null,
     });
 
@@ -206,7 +215,14 @@ exports.createCustomer = async (req, res) => {
 exports.updateCustomer = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, phone, email, address, city, pincode, notes, isActive } = req.body || {};
+    const { name, phone, email, address, city, pincode, notes, isActive, customerType, customerCategory } = req.body || {};
+
+    let typeFields;
+    try {
+      typeFields = normalizeCustomerType(customerType, customerCategory);
+    } catch (typeErr) {
+      return res.status(400).json({ success: false, message: typeErr.message });
+    }
 
     const customer = await Customer.findByPk(id);
     if (!customer) {
@@ -233,6 +249,10 @@ exports.updateCustomer = async (req, res) => {
     if (pincode !== undefined) customer.pincode = pincode ? pincode.trim() : null;
     if (notes !== undefined) customer.notes = notes ? notes.trim() : null;
     if (isActive !== undefined) customer.isActive = isActive;
+    if (typeFields) {
+      customer.customerType = typeFields.customerType;
+      customer.customerCategory = typeFields.customerCategory;
+    }
 
     await customer.save();
 

@@ -1,6 +1,7 @@
 const { Op } = require("sequelize");
 const dayjs = require("dayjs");
 const sequelize = require("../config/db");
+const { normalizeCustomerType } = require("../helper/customerType");
 const { Sale, SaleItem, Product, Stock, StockMovement, SerialUnit, Customer, Courier, Payment, SaleBankAccount, CustomerLedgerEntry, AccountEntry, SaleCancellationLog } = require("../models");
 const inventoryService = require("./inventory.service");
 const { notify } = require("./notification.service");
@@ -465,6 +466,8 @@ const createOrder = async ({
   to,
   courierName,
   courierCharge,
+  customerType,
+  customerCategory,
 }) => {
   if (!customerName || !customerName.trim()) {
     const err = new Error("Customer name is required");
@@ -490,6 +493,10 @@ const createOrder = async ({
     err.statusCode = 400;
     throw err;
   }
+
+  // Dealer / Regular chosen on the Sells form — null when the form didn't send it, so an
+  // existing customer's saved type is left alone. Throws a 400 for an unknown type.
+  const typeFields = normalizeCustomerType(customerType, customerCategory);
 
   const t = await sequelize.transaction();
   try {
@@ -551,6 +558,7 @@ const createOrder = async ({
     if (finalCustomerId) {
       const existingCustomer = await Customer.findByPk(finalCustomerId, { transaction: t, lock: true });
       if (!existingCustomer) finalCustomerId = null;
+      else if (typeFields) await existingCustomer.update(typeFields, { transaction: t });
     }
 
     if (!finalCustomerId && trimmedPhone) {
@@ -577,6 +585,11 @@ const createOrder = async ({
           customer.pincode = pincode.trim();
           needsUpdate = true;
         }
+        if (typeFields) {
+          customer.customerType = typeFields.customerType;
+          customer.customerCategory = typeFields.customerCategory;
+          needsUpdate = true;
+        }
         if (needsUpdate) await customer.save({ transaction: t });
       } else {
         const newCustomer = await Customer.create(
@@ -586,6 +599,7 @@ const createOrder = async ({
             address: fromAddress ? fromAddress.trim() : null,
             city: city ? city.trim() : null,
             pincode: pincode ? pincode.trim() : null,
+            ...(typeFields || {}),
             createdBy: userId,
           },
           { transaction: t }
