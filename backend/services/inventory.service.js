@@ -1296,8 +1296,11 @@ const recheckCourierForAllocatedItem = async (item, { userId, transaction: t }) 
 };
 
 // Physical products go out through a Courier entry (Courier or Office Pickup), where stock is
-// deducted at dispatch. Only SOFTWARE never ships — it's fulfilled directly when sold.
-const shipsViaCourier = (product) => product.productType !== "SOFTWARE" || isNonInventoryProduct(product);
+// deducted at dispatch. SOFTWARE never ships — it's fulfilled directly when sold. A non-catalog
+// line ("Other" / Quick Add) ships unless its product was quick-added as Software
+// (createsCourierEntry: false).
+const shipsViaCourier = (product) =>
+  isNonInventoryProduct(product) ? product.createsCourierEntry !== false : product.productType !== "SOFTWARE";
 
 // Courier status reached Out for Delivery, or Done (Office Pickup handover, or a courier closed
 // without the Out for Delivery step): the goods leave now, so each line's reservation becomes a

@@ -20,6 +20,8 @@ export interface SaleItemData {
      *  identify a hydrated line as quick-added without depending on the separate active-catalog
      *  products list. */
     isMasterProduct?: boolean;
+    /** false for a Quick Add item added as Software — its line gets no courier entry. */
+    createsCourierEntry?: boolean;
   };
   quantity: number;
   sellingPrice: number;
@@ -397,8 +399,14 @@ const deletePayment = (saleId: number, paymentId: number) =>
 // QuickAddProductModal) — a dedicated /sells endpoint rather than POST /products so it only needs
 // /sells permission (create or update), not a separate Products-module grant, since it's a
 // sells-flow action and never touches the master product catalog.
-const quickAddProduct = (data: { name: string }) =>
-  httpService.post<{ success: boolean; message: string; data: { id: number; name: string; productType: string; isMasterProduct: boolean } }>(
+// itemType SOFTWARE: no courier entry for the line (fulfilled directly); HARDWARE gets one.
+export type QuickAddItemType = "HARDWARE" | "SOFTWARE";
+const quickAddProduct = (data: { name: string; itemType: QuickAddItemType }) =>
+  httpService.post<{
+    success: boolean;
+    message: string;
+    data: { id: number; name: string; productType: string; isMasterProduct: boolean; createsCourierEntry: boolean };
+  }>(
     `/sells/quick-add-product`,
     data
   );

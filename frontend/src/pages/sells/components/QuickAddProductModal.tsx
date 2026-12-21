@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { PackagePlus, XCircle } from "lucide-react";
 import toast from "react-hot-toast";
-import saleService from "@/services/sells.service";
+import saleService, { type QuickAddItemType } from "@/services/sells.service";
 
 export interface QuickAddProductResult {
   productId: number;
@@ -9,7 +9,14 @@ export interface QuickAddProductResult {
   quantity: number;
   price: number;
   notes?: string;
+  /** false when added as Software — the line gets no courier entry. */
+  createsCourierEntry: boolean;
 }
+
+const ITEM_TYPE_OPTIONS: { value: QuickAddItemType; label: string; hint: string }[] = [
+  { value: "HARDWARE", label: "Hardware", hint: "Creates a courier entry" },
+  { value: "SOFTWARE", label: "Software", hint: "No courier entry" },
+];
 
 interface QuickAddProductModalProps {
   onClose: () => void;
@@ -17,9 +24,9 @@ interface QuickAddProductModalProps {
 }
 
 /** Adds a one-off product line to just the current Sells Entry without polluting the Product
- *  Master catalog. Creates a real Product row (isMasterProduct: false, productType:
- *  HARDWARE_ORDER_BASED) via the dedicated /sells/quick-add-product endpoint (needs only /sells
- *  permission, not /products — see sells.service.ts#quickAddProduct) — this reuses the exact same
+ *  Master catalog. Creates a real Product row (isMasterProduct: false; productType
+ *  HARDWARE_ORDER_BASED, or SOFTWARE with no courier entry when "Software" is picked) via the
+ *  dedicated /sells/quick-add-product endpoint (needs only /sells permission, not /products — see sells.service.ts#quickAddProduct) — this reuses the exact same
  *  scoped-product mechanism already used for the pinned "Other" placeholder product, so stock
  *  reservation, Courier creation, and catalog exclusion all work with no special-casing. */
 const QuickAddProductModal = ({ onClose, onAdd }: QuickAddProductModalProps) => {
@@ -27,6 +34,7 @@ const QuickAddProductModal = ({ onClose, onAdd }: QuickAddProductModalProps) => 
   const [quantity, setQuantity] = useState("1");
   const [price, setPrice] = useState("");
   const [notes, setNotes] = useState("");
+  const [itemType, setItemType] = useState<QuickAddItemType>("HARDWARE");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -50,7 +58,7 @@ const QuickAddProductModal = ({ onClose, onAdd }: QuickAddProductModalProps) => 
 
     setIsSubmitting(true);
     try {
-      const res = await saleService.quickAddProduct({ name: trimmedName });
+      const res = await saleService.quickAddProduct({ name: trimmedName, itemType });
       const productId = res.data?.data?.id;
       if (!productId) {
         throw new Error("Product creation did not return an id");
@@ -61,6 +69,7 @@ const QuickAddProductModal = ({ onClose, onAdd }: QuickAddProductModalProps) => 
         quantity: parsedQuantity,
         price: parsedPrice,
         notes: notes.trim() || undefined,
+        createsCourierEntry: res.data?.data?.createsCourierEntry ?? itemType === "HARDWARE",
       });
     } catch (caught) {
       const err = caught as { response?: { data?: unknown & { message?: string } }; message?: string };
@@ -105,6 +114,33 @@ const QuickAddProductModal = ({ onClose, onAdd }: QuickAddProductModalProps) => 
               placeholder="e.g. Special Diagnostic Cable"
               className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#3d6fe0] focus:outline-none"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Item Type *</label>
+            <div className="grid grid-cols-2 gap-2">
+              {ITEM_TYPE_OPTIONS.map((opt) => (
+                <label
+                  key={opt.value}
+                  className={`flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs transition ${
+                    itemType === opt.value ? "border-[#3d6fe0] bg-blue-50" : "border-slate-200 bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="quickAddItemType"
+                    value={opt.value}
+                    checked={itemType === opt.value}
+                    onChange={() => setItemType(opt.value)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="block font-semibold text-slate-900">{opt.label}</span>
+                    <span className="block text-[10px] text-slate-500">{opt.hint}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">

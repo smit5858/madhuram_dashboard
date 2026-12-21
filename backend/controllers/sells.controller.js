@@ -335,7 +335,7 @@ exports.getSaleById = async (req, res) => {
           model: SaleItem,
           as: "items",
           include: [
-            { model: Product, attributes: ["id", "name", "description", "productType", "isMasterProduct"] },
+            { model: Product, attributes: ["id", "name", "description", "productType", "isMasterProduct", "createsCourierEntry"] },
             { model: SerialUnit, attributes: ["id", "serialNumber", "status", "autoPicked", "confirmedAt"] },
             { model: Courier, attributes: ["id", "courierName", "trackId", "pending", "completedDate", "quantity", "status"] },
           ],
@@ -602,8 +602,8 @@ exports.updateSale = async (req, res) => {
 // product picked from the catalog.
 exports.quickAddProduct = async (req, res) => {
   try {
-    const { name } = req.body || {};
-    const product = await orderService.quickAddProduct({ name });
+    const { name, itemType } = req.body || {};
+    const product = await orderService.quickAddProduct({ name, itemType });
     return res.status(201).json({ success: true, message: "Product saved for this sale only — not added to the master product catalog", data: product });
   } catch (err) {
     return errorResponse(res, err);

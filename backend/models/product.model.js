@@ -55,6 +55,15 @@ const Product = sequelize.define(
       allowNull: false,
       defaultValue: true,
     },
+    // Only read for non-catalog products (isMasterProduct: false — "Other" and Quick Add): whether
+    // a sale line of it gets an Outgoing Courier entry. The Quick Add modal sets it false for a
+    // Software item (nothing to ship — the line is fulfilled directly, like a SOFTWARE product).
+    // See inventory.service.js#shipsViaCourier.
+    createsCourierEntry: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: true,
+    },
     // LEGACY — photos now live in the product_images table (models/productImage.model.js). This
     // column only holds a file name under backend/uploads/products that hasn't been moved into the
     // DB yet; migrateLegacyProductImageFiles (services/productImage.service.js) moves it on server

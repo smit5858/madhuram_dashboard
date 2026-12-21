@@ -49,18 +49,49 @@ const stampResendEntryDate = async (courier, { transaction }) => {
 
 const UNDISPATCHED_DELETE_MESSAGE =
   "This courier entry still has stock waiting to go out. Cancel the sale (or the item) instead of deleting the courier entry.";
+// Non-catalog lines ("Other" / Quick Add) never reserve stock (see
+// inventoryService.isNonInventoryProduct), so deleting their courier entry strands nothing and
+// they don't block the delete.
+const UNDISPATCHED_WHERE = (ids) => ({
+  id: ids,
+  fulfillmentStatus: { [Op.ne]: "CANCELLED" },
+  [Op.or]: [{ allocatedQuantity: { [Op.gt]: 0 } }, { backorderedQuantity: { [Op.gt]: 0 } }],
+});
 const hasUndispatchedStock = async (saleItemIds, transaction) => {
   const ids = (saleItemIds || []).filter(Boolean);
   if (ids.length === 0) return false;
-  const count = await SaleItem.count({
-    where: {
-      id: ids,
-      fulfillmentStatus: { [Op.ne]: "CANCELLED" },
-      [Op.or]: [{ allocatedQuantity: { [Op.gt]: 0 } }, { backorderedQuantity: { [Op.gt]: 0 } }],
-    },
+  const items = await SaleItem.findAll({
+    where: UNDISPATCHED_WHERE(ids),
+    include: [{ model: Product, attributes: ["id", "isMasterProduct"] }],
     transaction,
   });
-  return count > 0;
+  return items.some((item) => !inventoryService.isNonInventoryProduct(item.Product));
+};
+// Once a non-catalog line's courier entry is deleted, the line is closed as handed over without a
+// courier — fulfilled directly (bookkeeping only, no stock), the same as a Software line.
+// Otherwise it would stay Pending forever and the next sale save would recreate the entry (see
+// orderService.ensureCourierEntriesForSale). Call after the courier rows are destroyed.
+const closeNonInventoryLines = async (saleItemIds, { userId, transaction }) => {
+  const ids = (saleItemIds || []).filter(Boolean);
+  if (ids.length === 0) return;
+  const items = await SaleItem.findAll({
+    where: UNDISPATCHED_WHERE(ids),
+    include: [{ model: Product, attributes: ["id", "isMasterProduct"] }],
+    transaction,
+  });
+  for (const item of items) {
+    if (!inventoryService.isNonInventoryProduct(item.Product) || item.allocatedQuantity <= 0) continue;
+    // Only when no other active courier row still covers the line.
+    const stillShipping = await Courier.count({
+      where: { saleItemId: item.id, status: { [Op.ne]: "CANCELLED" } },
+      transaction,
+    });
+    if (stillShipping > 0) continue;
+    await inventoryService.fulfillStock(
+      { productId: item.productId, saleItemId: item.id, quantity: item.allocatedQuantity, userId },
+      { transaction }
+    );
+  }
 };
 // "review" = rows of sales flagged needsSerialReview (auto-picked serial not yet confirmed, or a
 // shipped unit with no serial at all — see inventory.service.js#refreshSerialReview).
@@ -1167,6 +1198,7 @@ exports.deleteCourierBySale = async (req, res) => {
 
     const entryDates = groupRows.map((c) => c.entryDate);
     await Courier.destroy({ where: { saleId }, transaction: t, force: true });
+    await closeNonInventoryLines(groupRows.map((c) => c.saleItemId), { userId: user.id, transaction: t });
     await recalculateCourierChargeForDates(entryDates, { transaction: t });
 
     await t.commit();
@@ -1497,6 +1529,7 @@ exports.deleteCourier = async (req, res) => {
     const removedIncomeDate = await removeIncomeForCourier(courier.id, { transaction: t });
     const { saleItemId, shipmentGroupId } = courier;
     await courier.destroy({ transaction: t, force: true });
+    await closeNonInventoryLines([saleItemId], { userId: user.id, transaction: t });
     await recalculateCourierChargeForDates([entryDate], { transaction: t });
     if (saleItemId && shipmentGroupId) {
       // The group may have been waiting only on the deleted row — release the rest for processing.

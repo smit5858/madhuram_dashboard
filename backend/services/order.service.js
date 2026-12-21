@@ -49,8 +49,9 @@ const VALID_PAYMENT_METHODS = ["Cash", "UPI", "Card", "BankTransfer", "Other"];
 // fulfilled via installation/service and never ships; but the non-catalog "Other" placeholder
 // (also SOFTWARE-typed, isMasterProduct: false) and Quick Add products are physical items arranged
 // per sale — they skip stock/backorder entirely (see inventory.service.js#isNonInventoryProduct)
-// and get a normal Courier record like any in-stock product.
-const shipsViaCourier = (product) => product.productType !== "SOFTWARE" || inventoryService.isNonInventoryProduct(product);
+// and get a normal Courier record like any in-stock product — unless a Quick Add item was added as
+// Software (createsCourierEntry: false). Single definition: inventory.service.js#shipsViaCourier.
+const shipsViaCourier = (product) => inventoryService.shipsViaCourier(product);
 
 // A line is dispatched once its courier went Out for Delivery / Done (stock deducted — see
 // inventoryService.dispatchCourierLines). A physical line with no courier at all but units already
@@ -1687,23 +1688,43 @@ const returnItem = async ({ saleItemId, quantity, userId, reason, refundAmount, 
 // "create" permission, since this never touches the master product catalog and is really a
 // sells-flow action, not a Products-module one — a Sales employee with sells access but no
 // Products-module access must still be able to use it.
-const quickAddProduct = async ({ name }) => {
+// itemType "SOFTWARE" makes a product whose sale line gets no courier entry (createsCourierEntry:
+// false) and is fulfilled directly, like a catalog SOFTWARE product. "HARDWARE" (default) ships.
+const QUICK_ADD_ITEM_TYPES = ["HARDWARE", "SOFTWARE"];
+const quickAddProduct = async ({ name, itemType = "HARDWARE" }) => {
   const trimmedName = name ? String(name).trim() : "";
   if (!trimmedName) {
     const err = new Error("Product name is required");
     err.statusCode = 400;
     throw err;
   }
+  if (!QUICK_ADD_ITEM_TYPES.includes(itemType)) {
+    const err = new Error("Item type must be HARDWARE or SOFTWARE");
+    err.statusCode = 400;
+    throw err;
+  }
+  const isSoftware = itemType === "SOFTWARE";
 
   const t = await sequelize.transaction();
   try {
     const product = await Product.create(
-      { name: trimmedName, productType: "HARDWARE_ORDER_BASED", isMasterProduct: false },
+      {
+        name: trimmedName,
+        productType: isSoftware ? "SOFTWARE" : "HARDWARE_ORDER_BASED",
+        isMasterProduct: false,
+        createsCourierEntry: !isSoftware,
+      },
       { transaction: t }
     );
     // No Stock row: a Quick Add product isn't inventory — see inventory.service.js#isNonInventoryProduct.
     await t.commit();
-    return { id: product.id, name: product.name, productType: product.productType, isMasterProduct: product.isMasterProduct };
+    return {
+      id: product.id,
+      name: product.name,
+      productType: product.productType,
+      isMasterProduct: product.isMasterProduct,
+      createsCourierEntry: product.createsCourierEntry,
+    };
   } catch (err) {
     if (!t.finished) await t.rollback();
     if (err.name === "SequelizeUniqueConstraintError") {

@@ -69,6 +69,8 @@ interface FormItem {
    *  of the searchable picker, without depending on whether the separate active-catalog
    *  products query has refetched yet. */
   isQuickProduct?: boolean;
+  /** Quick Add lines only: false when added as Software — no courier entry is created for it. */
+  createsCourierEntry?: boolean;
   /** Existing line already Out for Delivery / Done (from the sale detail) — quantity is locked. */
   isDispatched?: boolean;
   /** Stable React list key, independent of array position — rows can be deleted from the
@@ -888,6 +890,7 @@ const Sells = () => {
           productName: i.Product?.name || i.productName,
           notes: i.notes || undefined,
           isQuickProduct: i.Product?.isMasterProduct === false && i.Product?.name !== "Other",
+          createsCourierEntry: i.Product?.createsCourierEntry !== false,
           isDispatched: !!i.isDispatched,
           _key: `existing-${i.id}`,
         }))
@@ -997,6 +1000,7 @@ const Sells = () => {
         productName: result.name,
         notes: result.notes,
         isQuickProduct: true,
+        createsCourierEntry: result.createsCourierEntry,
         _key: nextFormItemKey(),
       };
       // A leftover untouched row (e.g. one added via "+ Add Product" but never given a product)
@@ -2439,8 +2443,15 @@ const Sells = () => {
                       {/* Notes — Quick Add Product lines only */}
                       {isQuickProduct && (
                         <div className="sm:pl-7">
-                          <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          <label className="flex items-center gap-2 text-[10px] font-semibold text-slate-500 mb-0.5">
                             Notes
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                                row.createsCourierEntry === false ? "bg-violet-50 text-violet-700" : "bg-sky-50 text-sky-700"
+                              }`}
+                            >
+                              {row.createsCourierEntry === false ? "Software · no courier entry" : "Hardware · courier entry"}
+                            </span>
                           </label>
                           <input
                             type="text"
