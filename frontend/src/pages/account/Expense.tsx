@@ -22,6 +22,8 @@ import useUnreadHighlight, { UNREAD_ROW_CLASS } from "@/hook/useUnreadHighlight"
 import usePersonalPermission from "@/shared/personal/usePersonalPermission";
 import MoveToPersonalButton from "@/shared/personal/MoveToPersonalButton";
 import MoveToPersonalModal, { type MoveCandidate } from "@/shared/personal/MoveToPersonalModal";
+import BulkStatusConfirmModal from "./components/BulkStatusConfirmModal";
+import { runBulkStatusAction } from "./utils/bulkStatus";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -148,8 +150,16 @@ const Expense = () => {
 
   const expenseList = useMemo(() => flattenUniqueById(expenseResponse?.pages), [expenseResponse]);
   const expenseTotal = expenseResponse?.pages.at(-1)?.data?.meta?.total ?? 0;
-  const movableExpenses = useMemo(() => expenseList.filter((e) => e.id && !e.personalMoveBlockedReason), [expenseList]);
-  const allMovableSelected = movableExpenses.length > 0 && movableExpenses.every((e) => selectedIds.has(e.id!));
+  // A row is selectable to move it to Personal, or (Admin) to bulk approve/reject it while PENDING.
+  const showSelection = canMoveToPersonal || isAdmin;
+  const isMovable = (e: ExpenseEntryData) => canMoveToPersonal && !e.personalMoveBlockedReason;
+  const isBulkReviewable = (e: ExpenseEntryData) => isAdmin && e.status === "PENDING";
+  const selectableExpenses = expenseList.filter((e) => e.id && (isMovable(e) || isBulkReviewable(e)));
+  const allSelectableSelected = selectableExpenses.length > 0 && selectableExpenses.every((e) => selectedIds.has(e.id!));
+  const selectedEntries = expenseList.filter((e) => e.id && selectedIds.has(e.id));
+  const selectedMovable = selectedEntries.filter(isMovable);
+  const selectedPending = selectedEntries.filter(isBulkReviewable);
+  const selectedPendingTotal = selectedPending.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
   const toggleSelected = (id: number) =>
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -157,7 +167,8 @@ const Expense = () => {
       else next.add(id);
       return next;
     });
-  const toggleAllMovable = () => setSelectedIds(allMovableSelected ? new Set() : new Set(movableExpenses.map((e) => e.id!)));
+  const toggleAllSelectable = () =>
+    setSelectedIds(allSelectableSelected ? new Set() : new Set(selectableExpenses.map((e) => e.id!)));
   // If a later batch fails, the loaded rows stay and the footer offers a retry.
   const initialLoadError = isError && !expenseResponse;
 
@@ -200,6 +211,26 @@ const Expense = () => {
     },
     onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to reject expense");
+    },
+  });
+
+  // Snapshot of the pending rows at click time, so a realtime refetch mid-run cannot change it.
+  const [bulkAction, setBulkAction] = useState<{ action: "approve" | "reject"; ids: number[]; total: number } | null>(null);
+  const openBulkAction = (action: "approve" | "reject") =>
+    setBulkAction({ action, ids: selectedPending.map((e) => e.id!), total: selectedPendingTotal });
+  const bulkStatusMutation = useMutation({
+    mutationFn: ({ action, ids }: { action: "approve" | "reject"; ids: number[] }) =>
+      runBulkStatusAction(ids, action === "approve" ? expenseService.approveExpenseEntry : expenseService.rejectExpenseEntry),
+    onSuccess: ({ succeeded, failed }, { action }) => {
+      const verb = action === "approve" ? "approved" : "rejected";
+      if (succeeded.length) toast.success(`${succeeded.length} expense${succeeded.length === 1 ? "" : "s"} ${verb}`);
+      if (failed.length) toast.error(`${failed.length} could not be ${verb}: ${failed[0].message}`);
+      queryClient.invalidateQueries({ queryKey: ["expense"] });
+      queryClient.invalidateQueries({ queryKey: ["expense-totals"] });
+      queryClient.invalidateQueries({ queryKey: ["daily-balances"] });
+      // Keep only the failed rows selected so they can be retried.
+      setSelectedIds(new Set(failed.map((f) => f.id)));
+      setBulkAction(null);
     },
   });
 
@@ -318,10 +349,17 @@ const Expense = () => {
         </Formik>
       </div>
 
-      {canMoveToPersonal && selectedIds.size > 0 && (
+      {showSelection && selectedIds.size > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-xs">
-          <span className="font-semibold text-violet-800">{selectedIds.size} selected</span>
-          <div className="flex items-center gap-2">
+          <span className="font-semibold text-violet-800">
+            {selectedIds.size} selected
+            {isAdmin && selectedPending.length > 0 && (
+              <span className="font-medium text-violet-600">
+                {" "}· {selectedPending.length} pending ({formatCurrency(selectedPendingTotal)})
+              </span>
+            )}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setSelectedIds(new Set())}
@@ -329,13 +367,33 @@ const Expense = () => {
             >
               Clear
             </button>
-            <button
-              type="button"
-              onClick={() => setMoveEntries(expenseList.filter((e) => e.id && selectedIds.has(e.id)).map((e) => ({ id: e.id!, amount: e.amount })))}
-              className="rounded-full bg-violet-600 px-3 py-1.5 font-bold text-white hover:bg-violet-700"
-            >
-              Move to Personal
-            </button>
+            {isAdmin && selectedPending.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openBulkAction("approve")}
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Approve ({selectedPending.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openBulkAction("reject")}
+                  className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1.5 font-bold text-white hover:bg-rose-700"
+                >
+                  <XCircle className="h-3.5 w-3.5" /> Reject ({selectedPending.length})
+                </button>
+              </>
+            )}
+            {selectedMovable.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setMoveEntries(selectedMovable.map((e) => ({ id: e.id!, amount: e.amount })))}
+                className="rounded-full bg-violet-600 px-3 py-1.5 font-bold text-white hover:bg-violet-700"
+              >
+                Move to Personal{selectedMovable.length !== selectedIds.size ? ` (${selectedMovable.length})` : ""}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -362,15 +420,15 @@ const Expense = () => {
             <table className="min-w-full divide-y divide-gray-200 text-left text-sm">
               <thead className="sticky top-0 z-10 bg-gray-50 text-xs font-semibold uppercase tracking-wider text-gray-600">
                 <tr>
-                  {canMoveToPersonal && (
+                  {showSelection && (
                     <th className="px-4 py-3 w-10">
                       <input
                         type="checkbox"
-                        aria-label="Select all entries that can move to Personal"
-                        title="Select all entries that can move to Personal"
-                        checked={allMovableSelected}
-                        disabled={movableExpenses.length === 0}
-                        onChange={toggleAllMovable}
+                        aria-label="Select all selectable entries"
+                        title="Select all selectable entries"
+                        checked={allSelectableSelected}
+                        disabled={selectableExpenses.length === 0}
+                        onChange={toggleAllSelectable}
                         className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-violet-600"
                       />
                     </th>
@@ -388,13 +446,16 @@ const Expense = () => {
               <tbody className="divide-y divide-gray-100">
                 {expenseList.map((entry, idx) => (
                   <tr key={entry.id} className={isUnread("accountEntry", entry.id) ? UNREAD_ROW_CLASS : "hover:bg-gray-50"}>
-                    {canMoveToPersonal && (
-                      <td className="px-4 py-3" title={entry.personalMoveBlockedReason || undefined}>
+                    {showSelection && (
+                      <td
+                        className="px-4 py-3"
+                        title={!isMovable(entry) && !isBulkReviewable(entry) ? entry.personalMoveBlockedReason || undefined : undefined}
+                      >
                         <input
                           type="checkbox"
-                          aria-label="Select for Move to Personal"
+                          aria-label="Select entry"
                           checked={!!entry.id && selectedIds.has(entry.id)}
-                          disabled={!entry.id || Boolean(entry.personalMoveBlockedReason)}
+                          disabled={!entry.id || (!isMovable(entry) && !isBulkReviewable(entry))}
                           onChange={() => entry.id && toggleSelected(entry.id)}
                           className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-violet-600 disabled:cursor-not-allowed disabled:opacity-40"
                         />
@@ -572,6 +633,23 @@ const Expense = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {bulkAction && (
+        <BulkStatusConfirmModal
+          action={bulkAction.action}
+          kindLabel="expense"
+          count={bulkAction.ids.length}
+          totalAmount={formatCurrency(bulkAction.total)}
+          note={
+            bulkAction.action === "approve"
+              ? "Once approved, they will be included in the Total Out Balance and cannot be reverted from this action."
+              : "Rejected expenses are excluded from the Total Out balance and cannot be reverted from this action."
+          }
+          isPending={bulkStatusMutation.isPending}
+          onConfirm={() => bulkStatusMutation.mutate({ action: bulkAction.action, ids: bulkAction.ids })}
+          onClose={() => setBulkAction(null)}
+        />
       )}
 
       {rejectEntry && (

@@ -4,7 +4,7 @@ import { useSelector } from "react-redux";
 import { Link, useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import { Field, Form, Formik, useFormikContext, type FormikProps } from "formik";
-import { Eye, Edit2, Trash2, Plus, RotateCcw, Loader2, Search as SearchIcon, CheckCircle2 } from "lucide-react";
+import { Eye, Edit2, Trash2, Plus, RotateCcw, Loader2, Search as SearchIcon, CheckCircle2, XCircle } from "lucide-react";
 import type { RootState } from "@/store/store";
 import incomeService, { type IncomeEntryData, type IncomeFilters } from "@/services/income.service";
 import { incomeFilterSchema, type IncomeFilterValues } from "@/validation/income.validation";
@@ -24,6 +24,8 @@ import useUnreadHighlight, { UNREAD_ROW_CLASS } from "@/hook/useUnreadHighlight"
 import usePersonalPermission from "@/shared/personal/usePersonalPermission";
 import MoveToPersonalButton from "@/shared/personal/MoveToPersonalButton";
 import MoveToPersonalModal, { type MoveCandidate } from "@/shared/personal/MoveToPersonalModal";
+import BulkStatusConfirmModal from "./components/BulkStatusConfirmModal";
+import { runBulkStatusAction } from "./utils/bulkStatus";
 
 interface ApiErrorLike {
   response?: { data?: { message?: string } };
@@ -34,6 +36,7 @@ const STATUS_OPTIONS = [
   { value: "", label: "All Status" },
   { value: "PENDING", label: "Pending Approval" },
   { value: "APPROVED", label: "Approved" },
+  { value: "REJECTED", label: "Rejected" },
 ];
 
 const formatCurrency = (amount: number | string | undefined) =>
@@ -152,6 +155,7 @@ const Income = () => {
     setSelectedIds(new Set());
   }
   const [approveEntry, setApproveEntry] = useState<IncomeEntryData | null>(null);
+  const [rejectEntry, setRejectEntry] = useState<IncomeEntryData | null>(null);
 
   // Infinite feed: the first batch loads up front and the next one loads when the list is
   // scrolled to the bottom (see InfiniteScrollFooter). Filters are part of the key, so any change
@@ -178,8 +182,16 @@ const Income = () => {
 
   const incomeList = useMemo(() => flattenUniqueById(incomeResponse?.pages), [incomeResponse]);
   const incomeTotal = incomeResponse?.pages.at(-1)?.data?.meta?.total ?? 0;
-  const movableIncome = useMemo(() => incomeList.filter((e) => e.id && !e.personalMoveBlockedReason), [incomeList]);
-  const allMovableSelected = movableIncome.length > 0 && movableIncome.every((e) => selectedIds.has(e.id!));
+  // A row is selectable to move it to Personal, or (Admin) to bulk approve/reject it while PENDING.
+  const showSelection = canMoveToPersonal || isAdmin;
+  const isMovable = (e: IncomeEntryData) => canMoveToPersonal && !e.personalMoveBlockedReason;
+  const isBulkReviewable = (e: IncomeEntryData) => isAdmin && e.status === "PENDING";
+  const selectableIncome = incomeList.filter((e) => e.id && (isMovable(e) || isBulkReviewable(e)));
+  const allSelectableSelected = selectableIncome.length > 0 && selectableIncome.every((e) => selectedIds.has(e.id!));
+  const selectedEntries = incomeList.filter((e) => e.id && selectedIds.has(e.id));
+  const selectedMovable = selectedEntries.filter(isMovable);
+  const selectedPending = selectedEntries.filter(isBulkReviewable);
+  const selectedPendingTotal = selectedPending.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
   const toggleSelected = (id: number) =>
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -187,7 +199,8 @@ const Income = () => {
       else next.add(id);
       return next;
     });
-  const toggleAllMovable = () => setSelectedIds(allMovableSelected ? new Set() : new Set(movableIncome.map((e) => e.id!)));
+  const toggleAllSelectable = () =>
+    setSelectedIds(allSelectableSelected ? new Set() : new Set(selectableIncome.map((e) => e.id!)));
   // If a later batch fails, the loaded rows stay and the footer offers a retry.
   const initialLoadError = isError && !incomeResponse;
 
@@ -238,6 +251,40 @@ const Income = () => {
     },
     onError: (err: ApiErrorLike) => {
       toast.error(err.response?.data?.message || err.message || "Failed to approve selling entry");
+    },
+  });
+
+  const rejectMutation = useMutation({
+    mutationFn: (id: number) => incomeService.rejectIncomeEntry(id),
+    onSuccess: (res) => {
+      toast.success(res.data?.message || "Selling entry rejected successfully.");
+      queryClient.invalidateQueries({ queryKey: ["income"] });
+      queryClient.invalidateQueries({ queryKey: ["income-totals"] });
+      queryClient.invalidateQueries({ queryKey: ["daily-balances"] });
+      setRejectEntry(null);
+    },
+    onError: (err: ApiErrorLike) => {
+      toast.error(err.response?.data?.message || err.message || "Failed to reject selling entry");
+    },
+  });
+
+  // Snapshot of the pending rows at click time, so a realtime refetch mid-run cannot change it.
+  const [bulkAction, setBulkAction] = useState<{ action: "approve" | "reject"; ids: number[]; total: number } | null>(null);
+  const openBulkAction = (action: "approve" | "reject") =>
+    setBulkAction({ action, ids: selectedPending.map((e) => e.id!), total: selectedPendingTotal });
+  const bulkStatusMutation = useMutation({
+    mutationFn: ({ action, ids }: { action: "approve" | "reject"; ids: number[] }) =>
+      runBulkStatusAction(ids, action === "approve" ? incomeService.approveIncomeEntry : incomeService.rejectIncomeEntry),
+    onSuccess: ({ succeeded, failed }, { action }) => {
+      const verb = action === "approve" ? "approved" : "rejected";
+      if (succeeded.length) toast.success(`${succeeded.length} selling entr${succeeded.length === 1 ? "y" : "ies"} ${verb}`);
+      if (failed.length) toast.error(`${failed.length} could not be ${verb}: ${failed[0].message}`);
+      queryClient.invalidateQueries({ queryKey: ["income"] });
+      queryClient.invalidateQueries({ queryKey: ["income-totals"] });
+      queryClient.invalidateQueries({ queryKey: ["daily-balances"] });
+      // Keep only the failed rows selected so they can be retried.
+      setSelectedIds(new Set(failed.map((f) => f.id)));
+      setBulkAction(null);
     },
   });
 
@@ -370,10 +417,17 @@ const Income = () => {
         </div>
       )}
 
-      {canMoveToPersonal && selectedIds.size > 0 && (
+      {showSelection && selectedIds.size > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-200 bg-violet-50 px-4 py-2.5 text-xs">
-          <span className="font-semibold text-violet-800">{selectedIds.size} selected</span>
-          <div className="flex items-center gap-2">
+          <span className="font-semibold text-violet-800">
+            {selectedIds.size} selected
+            {isAdmin && selectedPending.length > 0 && (
+              <span className="font-medium text-violet-600">
+                {" "}· {selectedPending.length} pending ({formatCurrency(selectedPendingTotal)})
+              </span>
+            )}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => setSelectedIds(new Set())}
@@ -381,13 +435,33 @@ const Income = () => {
             >
               Clear
             </button>
-            <button
-              type="button"
-              onClick={() => setMoveEntries(incomeList.filter((e) => e.id && selectedIds.has(e.id)).map((e) => ({ id: e.id!, amount: e.amount })))}
-              className="rounded-full bg-violet-600 px-3 py-1.5 font-bold text-white hover:bg-violet-700"
-            >
-              Move to Personal
-            </button>
+            {isAdmin && selectedPending.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openBulkAction("approve")}
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Approve ({selectedPending.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openBulkAction("reject")}
+                  className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-3 py-1.5 font-bold text-white hover:bg-rose-700"
+                >
+                  <XCircle className="h-3.5 w-3.5" /> Reject ({selectedPending.length})
+                </button>
+              </>
+            )}
+            {selectedMovable.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setMoveEntries(selectedMovable.map((e) => ({ id: e.id!, amount: e.amount })))}
+                className="rounded-full bg-violet-600 px-3 py-1.5 font-bold text-white hover:bg-violet-700"
+              >
+                Move to Personal{selectedMovable.length !== selectedIds.size ? ` (${selectedMovable.length})` : ""}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -410,15 +484,15 @@ const Income = () => {
             <table className="min-w-full divide-y divide-gray-200 text-left text-sm">
               <thead className="sticky top-0 z-10 bg-gray-50 text-xs font-semibold uppercase tracking-wider text-gray-600">
                 <tr>
-                  {canMoveToPersonal && (
+                  {showSelection && (
                     <th className="px-4 py-3 w-10">
                       <input
                         type="checkbox"
-                        aria-label="Select all entries that can move to Personal"
-                        title="Select all entries that can move to Personal"
-                        checked={allMovableSelected}
-                        disabled={movableIncome.length === 0}
-                        onChange={toggleAllMovable}
+                        aria-label="Select all selectable entries"
+                        title="Select all selectable entries"
+                        checked={allSelectableSelected}
+                        disabled={selectableIncome.length === 0}
+                        onChange={toggleAllSelectable}
                         className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-violet-600"
                       />
                     </th>
@@ -446,13 +520,16 @@ const Income = () => {
                         : "hover:bg-gray-50"
                     }
                   >
-                    {canMoveToPersonal && (
-                      <td className="px-4 py-3" title={entry.personalMoveBlockedReason || undefined}>
+                    {showSelection && (
+                      <td
+                        className="px-4 py-3"
+                        title={!isMovable(entry) && !isBulkReviewable(entry) ? entry.personalMoveBlockedReason || undefined : undefined}
+                      >
                         <input
                           type="checkbox"
-                          aria-label="Select for Move to Personal"
+                          aria-label="Select entry"
                           checked={!!entry.id && selectedIds.has(entry.id)}
-                          disabled={!entry.id || Boolean(entry.personalMoveBlockedReason)}
+                          disabled={!entry.id || (!isMovable(entry) && !isBulkReviewable(entry))}
                           onChange={() => entry.id && toggleSelected(entry.id)}
                           className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-violet-600 disabled:cursor-not-allowed disabled:opacity-40"
                         />
@@ -558,6 +635,16 @@ const Income = () => {
                             title="Approve"
                           >
                             <CheckCircle2 className="h-4 w-4" />
+                          </button>
+                        )}
+                        {isAdmin && entry.status === "PENDING" && (
+                          <button
+                            type="button"
+                            onClick={() => setRejectEntry(entry)}
+                            className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50"
+                            title="Reject"
+                          >
+                            <XCircle className="h-4 w-4" />
                           </button>
                         )}
                       </div>
@@ -691,6 +778,24 @@ const Income = () => {
         </div>
       )}
 
+      {bulkAction && (
+        <BulkStatusConfirmModal
+          action={bulkAction.action}
+          kindLabel="selling entry"
+          pluralLabel="selling entries"
+          count={bulkAction.ids.length}
+          totalAmount={formatCurrency(bulkAction.total)}
+          note={
+            bulkAction.action === "approve"
+              ? "Once approved, these amounts will be added to Total Income and Total In."
+              : "Rejected entries are excluded from Total Income and Total In and cannot be reverted from this action."
+          }
+          isPending={bulkStatusMutation.isPending}
+          onConfirm={() => bulkStatusMutation.mutate({ action: bulkAction.action, ids: bulkAction.ids })}
+          onClose={() => setBulkAction(null)}
+        />
+      )}
+
       {approveEntry && (
         <div
           className="fixed inset-0 z-70 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-sm"
@@ -718,6 +823,39 @@ const Income = () => {
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
                 {approveMutation.isPending ? "Approving..." : "Approve"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {rejectEntry && (
+        <div
+          className="fixed inset-0 z-70 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-sm"
+          onClick={(e) => { if (e.target === e.currentTarget) setRejectEntry(null); }}
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl border border-slate-200">
+            <h3 className="text-sm font-bold text-slate-900 mb-2">Reject Selling Entry?</h3>
+            <p className="text-xs text-slate-500 mb-4">
+              Are you sure you want to reject this selling entry for{" "}
+              <span className="font-semibold text-slate-800">{formatCurrency(rejectEntry.amount)}</span>? Rejected
+              entries are excluded from Total Income and Total In and cannot be reverted from this action.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRejectEntry(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={rejectMutation.isPending}
+                onClick={() => rejectEntry.id && rejectMutation.mutate(rejectEntry.id)}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {rejectMutation.isPending ? "Rejecting..." : "Reject"}
               </button>
             </div>
           </div>

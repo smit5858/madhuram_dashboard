@@ -281,7 +281,7 @@ const buildIncomeWhere = (query) => {
   const where = { entryType: "INCOME" };
 
   if (paymentMethod) where.paymentMethod = paymentMethod;
-  if (status && ["PENDING", "APPROVED"].includes(status)) where.status = status;
+  if (status && ["PENDING", "APPROVED", "REJECTED"].includes(status)) where.status = status;
   if (search && search.trim()) {
     const term = `%${search.trim()}%`;
     where[Op.or] = [
@@ -659,6 +659,47 @@ exports.approveIncome = async (req, res) => {
     await recalculateDay(entry.entryDate);
 
     return res.status(200).json({ success: true, message: "Selling entry approved successfully", data: entry });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
+// PUT /income/:id/reject — Admin only. Same row-locked/idempotent shape as approveIncome (and
+// expense.controller.js#rejectExpense). Rejected entries are excluded from Total Income, the daily
+// balance's Total In and Bank Statement, since all of them only sum APPROVED rows.
+exports.rejectIncome = async (req, res) => {
+  try {
+    if (req.user.roleName !== "Admin") {
+      return res.status(403).json({ success: false, message: "Forbidden: only Admin can reject a selling entry" });
+    }
+
+    const { entry, alreadyRejected, wasApproved } = await sequelize.transaction(async (transaction) => {
+      const row = await AccountEntry.findOne({
+        where: { id: req.params.id, entryType: "INCOME" },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!row) return { entry: null };
+      if (row.status === "REJECTED") return { entry: row, alreadyRejected: true };
+
+      const wasApprovedBefore = row.status === "APPROVED";
+      row.status = "REJECTED";
+      await row.save({ transaction });
+      return { entry: row, alreadyRejected: false, wasApproved: wasApprovedBefore };
+    });
+
+    if (!entry) {
+      if (await rejectIfPersonal(res, req.params.id, "INCOME")) return;
+      return res.status(404).json({ success: false, message: "Income record not found" });
+    }
+    if (alreadyRejected) {
+      return res.status(200).json({ success: true, message: "Selling entry is already rejected", data: entry });
+    }
+
+    // A PENDING -> REJECTED transition never counted toward the balance; only recalc if it had.
+    if (wasApproved) await recalculateDay(entry.entryDate);
+
+    return res.status(200).json({ success: true, message: "Selling entry rejected successfully", data: entry });
   } catch (err) {
     return errorResponse(res, err);
   }

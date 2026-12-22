@@ -3,7 +3,7 @@ import type { PaginationMeta } from "./courier.service";
 import type { PaymentMethod } from "@/shared/constants/paymentMethod";
 import type { CourierStatus } from "@/shared/constants/courierStatus";
 
-export type IncomeStatus = "PENDING" | "APPROVED";
+export type IncomeStatus = "PENDING" | "APPROVED" | "REJECTED";
 
 export interface IncomeEntryData {
     id?: number;
@@ -130,6 +130,9 @@ const updateBalance = (data: UpdateBalancePayload) =>
 const approveIncomeEntry = (id: number) =>
     httpService.put<{ success: boolean; message: string; data: IncomeEntryData }>(`/income/${id}/approve`, {});
 
+const rejectIncomeEntry = (id: number) =>
+    httpService.put<{ success: boolean; message: string; data: IncomeEntryData }>(`/income/${id}/reject`, {});
+
 export default {
     getIncomeEntries,
     getIncomeTotals,
@@ -141,4 +144,5 @@ export default {
     deleteIncomeEntry,
     updateBalance,
     approveIncomeEntry,
+    rejectIncomeEntry,
 };

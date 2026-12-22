@@ -22,7 +22,8 @@ router.get("/:id", authenticate, authorize("/account/income", "read"), incomeCon
 router.put("/:id", authenticate, authorize("/account/income", "update"), realtime("updated"), incomeController.updateIncomeEntry);
 router.delete("/:id", authenticate, authorize("/account/income", "delete"), realtime("deleted"), incomeController.deleteIncomeEntry);
 // Admin-only — enforced inline in the controller, independent of the generic canUpdate
-// permission (see income.controller.js#approveIncome).
+// permission (see income.controller.js#approveIncome / #rejectIncome).
 router.put("/:id/approve", authenticate, realtime("approved"), incomeController.approveIncome);
+router.put("/:id/reject", authenticate, realtime("rejected"), incomeController.rejectIncome);
 
 module.exports = router;
