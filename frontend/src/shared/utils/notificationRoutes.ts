@@ -32,6 +32,11 @@ const getCandidateRoutes = (n: NotificationData): string[] => {
     case "EXPENSE_APPROVED":
     case "EXPENSE_REJECTED":
       return ["/account/expense"];
+    // Sent to whoever created the selling entry (often a salesperson via a Sale), so fall back
+    // to Sells when they cannot see Income.
+    case "INCOME_APPROVED":
+    case "INCOME_REJECTED":
+      return ["/account/income", "/sells"];
     case "PENDING_BILL_PENDING_APPROVAL":
     case "PENDING_BILL_APPROVED":
     case "PENDING_BILL_PAYMENT_SUBMITTED":

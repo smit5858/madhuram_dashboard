@@ -515,7 +515,8 @@ const Income = () => {
                   <tr
                     key={entry.id}
                     className={
-                      entry.referenceType && isUnread(entry.referenceType, entry.referenceId)
+                      (entry.referenceType && isUnread(entry.referenceType, entry.referenceId)) ||
+                      isUnread("accountEntry", entry.id)
                         ? UNREAD_ROW_CLASS
                         : "hover:bg-gray-50"
                     }

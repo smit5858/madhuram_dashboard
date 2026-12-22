@@ -60,6 +60,8 @@ export const NOTIFICATION_EVENTS = [
   "expense_pending_approval",
   "expense_approved",
   "expense_rejected",
+  "income_approved",
+  "income_rejected",
   "pending_bill_created",
   "pending_bill_approved",
   "pending_bill_payment_submitted",

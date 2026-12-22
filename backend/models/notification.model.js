@@ -36,6 +36,10 @@ const Notification = sequelize.define(
         "EXPENSE_PENDING_APPROVAL",
         "EXPENSE_APPROVED",
         "EXPENSE_REJECTED",
+        // Income (income.controller.js#approveIncome / #rejectIncome) — Admin's decision on a
+        // selling entry, sent back to its creator.
+        "INCOME_APPROVED",
+        "INCOME_REJECTED",
         // Pending Bill notification types were referenced by pendingBill.controller.js but never
         // added here — every such Notification.create() call was silently throwing inside
         // notify()'s try/catch (see notification.service.js), so Pending Bill notifications did

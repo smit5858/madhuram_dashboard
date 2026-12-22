@@ -10,6 +10,7 @@ const { recalculateDay, getPreviousClosing } = require("../services/dailyBalance
 const { exportAccountEntries, INCOME_EXPORT_COLUMNS } = require("../services/accountExport.service");
 const { computeOrderTotal } = require("../services/order.service");
 const { moveBlockReason, rejectIfPersonal } = require("../helper/personalScope");
+const { notify } = require("../services/notification.service");
 
 const errorResponse = (res, err) => res.status(err.statusCode || 500).json({ success: false, message: err.message });
 
@@ -658,6 +659,22 @@ exports.approveIncome = async (req, res) => {
 
     await recalculateDay(entry.entryDate);
 
+    if (entry.createdBy) {
+      await notify([
+        {
+          recipientModule: "account",
+          recipientUserId: entry.createdBy,
+          type: "INCOME_APPROVED",
+          title: "Selling Entry Approved",
+          message: `Your ₹${Number(entry.amount).toLocaleString("en-IN")} selling entry${entry.customerName ? ` for ${entry.customerName}` : ""} was approved.`,
+          referenceType: "accountEntry",
+          referenceId: entry.id,
+          event: "income_approved",
+          payload: { incomeId: entry.id },
+        },
+      ]);
+    }
+
     return res.status(200).json({ success: true, message: "Selling entry approved successfully", data: entry });
   } catch (err) {
     return errorResponse(res, err);
@@ -698,6 +715,22 @@ exports.rejectIncome = async (req, res) => {
 
     // A PENDING -> REJECTED transition never counted toward the balance; only recalc if it had.
     if (wasApproved) await recalculateDay(entry.entryDate);
+
+    if (entry.createdBy) {
+      await notify([
+        {
+          recipientModule: "account",
+          recipientUserId: entry.createdBy,
+          type: "INCOME_REJECTED",
+          title: "Selling Entry Rejected",
+          message: `Your ₹${Number(entry.amount).toLocaleString("en-IN")} selling entry${entry.customerName ? ` for ${entry.customerName}` : ""} was rejected.`,
+          referenceType: "accountEntry",
+          referenceId: entry.id,
+          event: "income_rejected",
+          payload: { incomeId: entry.id },
+        },
+      ]);
+    }
 
     return res.status(200).json({ success: true, message: "Selling entry rejected successfully", data: entry });
   } catch (err) {
