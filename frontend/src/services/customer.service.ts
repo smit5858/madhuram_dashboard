@@ -49,6 +49,10 @@ export interface CustomerFilters {
   city?: string;
   phone?: string;
   name?: string;
+  customerType?: CustomerType;
+  /** Created-date range (YYYY-MM-DD, inclusive). */
+  startDate?: string;
+  endDate?: string;
   page?: number;
   limit?: number;
 }
@@ -85,7 +89,29 @@ const updateCustomer = (id: number, data: Partial<CreateCustomerPayload & { isAc
 const deleteCustomer = (id: number) =>
   httpService.delete<{ success: boolean; message: string }>(`/customers/${id}`);
 
+export type CustomerExportFormat = "pdf" | "excel";
+
+/** Unpaginated export of every customer matching the list's filters — page/limit are stripped. */
+const exportCustomers = (format: CustomerExportFormat, filters?: CustomerFilters) => {
+  const params: CustomerFilters & { format: CustomerExportFormat } = { ...filters, format };
+  delete params.page;
+  delete params.limit;
+  return httpService.get<Blob>("/customers/export", { params, responseType: "blob" });
+};
+
+/** Customers_All.xlsx, Customers_2026-10-01_to_2026-10-15.pdf, … — kept in sync with backend
+ *  customer.controller.js#customerExportFileBase. */
+export const customerExportFileName = (format: CustomerExportFormat, filters?: CustomerFilters) => {
+  const { startDate, endDate } = filters ?? {};
+  let base = "Customers_All";
+  if (startDate && endDate) base = `Customers_${startDate}_to_${endDate}`;
+  else if (startDate) base = `Customers_from_${startDate}`;
+  else if (endDate) base = `Customers_until_${endDate}`;
+  return `${base}.${format === "pdf" ? "pdf" : "xlsx"}`;
+};
+
 export default {
+  exportCustomers,
   getCustomers,
   getCustomerById,
   getCustomerByPhone,

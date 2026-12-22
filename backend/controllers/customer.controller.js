@@ -2,34 +2,60 @@ const { Customer, Sale, User, Notification } = require("../models");
 const { Op } = require("sequelize");
 const dayjs = require("dayjs");
 const { getIO } = require("../socket");
-const { normalizeCustomerType } = require("../helper/customerType");
+const { normalizeCustomerType, CUSTOMER_TYPES } = require("../helper/customerType");
+const { exportCustomers: exportCustomerFile } = require("../services/customerExport.service");
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const isValidDate = (value) => DATE_RE.test(value) && dayjs(value).format("YYYY-MM-DD") === value;
+const formatDisplay = (value) => dayjs(value).format("DD-MM-YYYY");
+
+/**
+ * WHERE clause for the Customers list — shared by getCustomers (table) and exportCustomers (file)
+ * so the exported file always matches what the table shows for the same filters.
+ * startDate / endDate filter on createdAt (inclusive, whole days).
+ */
+const buildCustomerWhere = (query) => {
+  const { search, city, phone, name, customerType, startDate, endDate } = query;
+
+  const where = {};
+  if (city) {
+    where.city = { [Op.like]: `%${city.trim()}%` };
+  }
+  if (phone) {
+    where.phone = { [Op.like]: `%${phone.trim()}%` };
+  }
+  if (name) {
+    where.name = { [Op.like]: `%${name.trim()}%` };
+  }
+
+  if (search && search.trim()) {
+    const s = `%${search.trim()}%`;
+    where[Op.or] = [
+      { name: { [Op.like]: s } },
+      { phone: { [Op.like]: s } },
+      { city: { [Op.like]: s } },
+      { email: { [Op.like]: s } },
+      { pincode: { [Op.like]: s } },
+    ];
+  }
+
+  if (customerType && CUSTOMER_TYPES.includes(customerType)) {
+    where.customerType = customerType;
+  }
+
+  const createdAt = {};
+  if (startDate && isValidDate(startDate)) createdAt[Op.gte] = dayjs(startDate).startOf("day").toDate();
+  if (endDate && isValidDate(endDate)) createdAt[Op.lte] = dayjs(endDate).endOf("day").toDate();
+  if (Object.getOwnPropertySymbols(createdAt).length) where.createdAt = createdAt;
+
+  return where;
+};
 
 // GET /customers
 exports.getCustomers = async (req, res) => {
   try {
-    const { search, city, phone, name, page, limit } = req.query;
-
-    const where = {};
-    if (city) {
-      where.city = { [Op.like]: `%${city.trim()}%` };
-    }
-    if (phone) {
-      where.phone = { [Op.like]: `%${phone.trim()}%` };
-    }
-    if (name) {
-      where.name = { [Op.like]: `%${name.trim()}%` };
-    }
-
-    if (search && search.trim()) {
-      const s = `%${search.trim()}%`;
-      where[Op.or] = [
-        { name: { [Op.like]: s } },
-        { phone: { [Op.like]: s } },
-        { city: { [Op.like]: s } },
-        { email: { [Op.like]: s } },
-        { pincode: { [Op.like]: s } },
-      ];
-    }
+    const { page, limit } = req.query;
+    const where = buildCustomerWhere(req.query);
 
     // Pagination
     const pageNum = parseInt(page, 10) || 1;
@@ -61,6 +87,78 @@ exports.getCustomers = async (req, res) => {
       },
     });
   } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// Strict validation for the export endpoint only — getCustomers keeps its lenient parsing.
+const validateCustomerExportQuery = ({ format, startDate, endDate, customerType, search }) => {
+  if (format && !["pdf", "excel"].includes(format)) return "format must be pdf or excel";
+  for (const [name, value] of Object.entries({ startDate, endDate })) {
+    if (value && !isValidDate(value)) return `${name} must be a valid date (YYYY-MM-DD)`;
+  }
+  if (startDate && endDate && startDate > endDate) return "startDate cannot be after endDate";
+  if (customerType && !CUSTOMER_TYPES.includes(customerType)) {
+    return `customerType must be one of ${CUSTOMER_TYPES.join(", ")}`;
+  }
+  if (search && String(search).length > 150) return "Search term is too long";
+  return null;
+};
+
+const describeCustomerPeriod = ({ startDate, endDate }) => {
+  if (startDate && endDate) return `${formatDisplay(startDate)} to ${formatDisplay(endDate)}`;
+  if (startDate) return `From ${formatDisplay(startDate)}`;
+  if (endDate) return `Up to ${formatDisplay(endDate)}`;
+  return "All dates";
+};
+
+// Customers_All, Customers_2026-10-01_to_2026-10-15, Customers_from_…, Customers_until_….
+// Kept in sync with frontend customer.service.ts#customerExportFileName.
+const customerExportFileBase = ({ startDate, endDate }) => {
+  if (startDate && endDate) return `Customers_${startDate}_to_${endDate}`;
+  if (startDate) return `Customers_from_${startDate}`;
+  if (endDate) return `Customers_until_${endDate}`;
+  return "Customers_All";
+};
+
+// GET /customers/export?format=pdf|excel&<same filters as GET /customers>
+// Exports EVERY customer matching the list's filters (unpaginated), via the same
+// buildCustomerWhere as the table.
+exports.exportCustomers = async (req, res) => {
+  try {
+    const validationError = validateCustomerExportQuery(req.query);
+    if (validationError) return res.status(400).json({ success: false, message: validationError });
+
+    const rows = await Customer.findAll({
+      where: buildCustomerWhere(req.query),
+      include: [{ model: User, as: "creator", attributes: ["name"] }],
+      order: [["createdAt", "DESC"], ["id", "DESC"]],
+    });
+
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, message: "No customers match the selected filters" });
+    }
+
+    const { search, city, customerType, startDate, endDate } = req.query;
+    const filterParts = [];
+    if (customerType) filterParts.push(`Type: ${customerType}`);
+    if (city && city.trim()) filterParts.push(`City: ${city.trim()}`);
+    if (search && search.trim()) filterParts.push(`Search: "${search.trim()}"`);
+
+    const format = req.query.format === "pdf" ? "pdf" : "excel";
+    return await exportCustomerFile(
+      format,
+      rows.map((r) => r.get({ plain: true })),
+      {
+        periodLabel: describeCustomerPeriod({ startDate, endDate }),
+        filterLabel: filterParts.length ? `Filters — ${filterParts.join(" | ")}` : "Filters — None",
+        fileBaseName: customerExportFileBase({ startDate, endDate }),
+      },
+      res
+    );
+  } catch (err) {
+    // Once the file stream has started the JSON error can't be sent — just cut the response.
+    if (res.headersSent) return res.end();
     return res.status(500).json({ success: false, message: err.message });
   }
 };

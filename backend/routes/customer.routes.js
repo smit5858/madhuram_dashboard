@@ -11,6 +11,9 @@ const customerLedgerController = require("../controllers/customerLedger.controll
 const realtime = emitOnSuccess("customer", ["customer:changed", "dashboard:changed"]);
 
 router.get("/", authenticate, authorize("/customers", "read"), customerController.getCustomers);
+// Declared before /:id so "export" is never swallowed by the param route. Gated by "read", like
+// every other module's /export route.
+router.get("/export", authenticate, authorize("/customers", "read"), customerController.exportCustomers);
 router.get("/phone/:phone", authenticate, authorize("/customers", "read"), customerController.getCustomerByPhone);
 // Must come before "/:id" — otherwise Express would match "debtors" as the :id param.
 router.get("/debtors", authenticate, authorize("/account/debited", "read"), customerLedgerController.getDebtors);

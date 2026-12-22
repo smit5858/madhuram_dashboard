@@ -19,16 +19,20 @@ import {
 } from "lucide-react";
 import { type RootState } from "../../store/store";
 import customerService, {
+  customerExportFileName,
   type CustomerData,
   type CreateCustomerPayload,
   type CustomerFilters,
 } from "../../services/customer.service";
+import ExportDropdown from "@/shared/components/ExportDropdown";
 import { useDebounce } from "@/hook/useDebounce";
 import { formatDisplayDate } from "@/shared/utils/date";
 import { normalizePhoneDigits, formatPhoneDisplay } from "@/shared/utils/phone";
 import CustomerTypeFields from "@/shared/components/CustomerTypeFields";
 import {
+  CUSTOMER_TYPES,
   EMPTY_CUSTOMER_TYPE_VALUE,
+  type CustomerType,
   formatCustomerType,
   toCustomerTypePayload,
   toCustomerTypeValue,
@@ -70,16 +74,23 @@ const Customers = () => {
   const [searchTerm, setSearchTerm] = useState("");
   const debouncedSearch = useDebounce(searchTerm, 400);
   const [selectedCity, setSelectedCity] = useState("");
+  const [selectedType, setSelectedType] = useState<CustomerType | "">("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [page, setPage] = useState(1);
   const pageSize = 10;
+  const hasActiveFilters = Boolean(searchTerm || selectedCity || selectedType || startDate || endDate);
 
-  // Active filters query object
+  // Active filters query object — also what the Export button sends (minus page/limit).
   const activeFilters = useMemo<CustomerFilters>(() => {
     const f: CustomerFilters = { page, limit: pageSize };
     if (debouncedSearch.trim()) f.search = debouncedSearch.trim();
     if (selectedCity) f.city = selectedCity;
+    if (selectedType) f.customerType = selectedType;
+    if (startDate) f.startDate = startDate;
+    if (endDate) f.endDate = endDate;
     return f;
-  }, [debouncedSearch, selectedCity, page]);
+  }, [debouncedSearch, selectedCity, selectedType, startDate, endDate, page]);
 
   // Query: Fetch Customers List
   const {
@@ -251,6 +262,9 @@ const Customers = () => {
   const handleResetFilters = () => {
     setSearchTerm("");
     setSelectedCity("");
+    setSelectedType("");
+    setStartDate("");
+    setEndDate("");
     setPage(1);
   };
 
@@ -324,9 +338,9 @@ const Customers = () => {
       {/* Filter and Search Bar */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
             {/* Search Input */}
-            <div className="relative flex-1 max-w-md">
+            <div className="relative flex-1 min-w-[220px] max-w-md">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -359,7 +373,54 @@ const Customers = () => {
               </select>
             </div>
 
-            {(searchTerm || selectedCity) && (
+            {/* Customer Type Dropdown */}
+            <div className="w-full sm:w-40">
+              <select
+                value={selectedType}
+                onChange={(e) => {
+                  setSelectedType(e.target.value as CustomerType | "");
+                  setPage(1);
+                }}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 focus:border-[#3d6fe0] focus:bg-white focus:outline-none transition-all"
+              >
+                <option value="">All Types</option>
+                {CUSTOMER_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Created Date Range */}
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              <span className="font-semibold uppercase tracking-wide text-slate-400">Created:</span>
+              <input
+                type="date"
+                value={startDate}
+                max={endDate || undefined}
+                onChange={(e) => {
+                  setStartDate(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Created from"
+                className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 focus:border-[#3d6fe0] focus:bg-white focus:outline-none"
+              />
+              <span>to</span>
+              <input
+                type="date"
+                value={endDate}
+                min={startDate || undefined}
+                onChange={(e) => {
+                  setEndDate(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Created to"
+                className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 focus:border-[#3d6fe0] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            {hasActiveFilters && (
               <button
                 type="button"
                 onClick={handleResetFilters}
@@ -370,6 +431,15 @@ const Customers = () => {
               </button>
             )}
           </div>
+
+          {/* Exports every customer matching the current filters (not just this page). */}
+          <ExportDropdown
+            filePrefix="customers"
+            fileName={(format) => customerExportFileName(format, activeFilters)}
+            successMessage="Customers exported successfully"
+            onExport={(format) => customerService.exportCustomers(format, activeFilters)}
+            buttonClassName="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+          />
         </div>
       </div>
 
@@ -391,7 +461,7 @@ const Customers = () => {
             <Users className="h-10 w-10 text-slate-300" />
             <p className="text-sm font-medium">No customers found</p>
             <p className="text-xs text-slate-400">
-              {searchTerm || selectedCity ? "Try adjusting your search criteria" : "Click 'Add Customer' to create the first record"}
+              {hasActiveFilters ? "Try adjusting your search criteria" : "Click 'Add Customer' to create the first record"}
             </p>
           </div>
         ) : (
