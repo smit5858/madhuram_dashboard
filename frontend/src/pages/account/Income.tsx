@@ -248,7 +248,7 @@ const Income = () => {
       appliedFilters.startDate ||
       appliedFilters.endDate
   );
-  // Calendar date: the Today filter shows only today's date, even after 6 PM.
+  // Calendar date: the Today filter shows only today's date.
   const today = getTodayISODate();
   const isTodayActive = appliedFilters.startDate === today && appliedFilters.endDate === today;
 

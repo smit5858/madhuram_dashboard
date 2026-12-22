@@ -59,8 +59,8 @@ const addDays = (dateStr, days) => {
   return d.toISOString().slice(0, 10);
 };
 
-// 18:00 IST on `dateStr` as a UTC DATETIME string, i.e. where one business day ends.
-const businessCutoffUtc = (dateStr) => `${dateStr} 12:30:00`;
+// Midnight IST at the end of `dateStr` as a UTC DATETIME string, i.e. where one business day ends.
+const businessDayEndUtc = (dateStr) => `${dateStr} 18:30:00`;
 
 // A branch A/F column that must not reveal anything about a personal entry.
 const hideIfPersonal = (expr) => `CASE WHEN ${PERSONAL_ENTRY_SQL} THEN NULL ELSE ${expr} END`;
@@ -75,15 +75,15 @@ const accountKeySql = (bankColumn, methodColumn) =>
  * alongside.
  */
 const buildLinesSql = ({ from, to }, { fromOpeningDates = true } = {}) => {
-  const replacements = { to, toTs: businessCutoffUtc(to) };
+  const replacements = { to, toTs: businessDayEndUtc(to) };
   const entryDateCond = from ? "a.entryDate BETWEEN :from AND :to" : "a.entryDate <= :to";
-  // Business date D covers createdAt from 18:00 IST on D-1 (on D-2 for a Monday, since
-  // Sunday rolls forward) up to 18:00 IST on D. The createdAt bounds use the index; the
-  // exact business-date check then trims the edges.
+  // Business date D covers createdAt from 00:00 IST on D (on D-1 for a Monday, since Sunday
+  // rolls forward) up to the end of D in IST. The createdAt bounds use the index; the exact
+  // business-date check then trims the edges.
   let paymentDateCond = `p.createdAt < :toTs AND ${PAYMENT_BUSINESS_DATE} <= :to`;
   if (from) {
     replacements.from = from;
-    replacements.fromTs = businessCutoffUtc(addDays(from, -2));
+    replacements.fromTs = businessDayEndUtc(addDays(from, -2));
     paymentDateCond = `p.createdAt >= :fromTs AND ${paymentDateCond} AND ${PAYMENT_BUSINESS_DATE} >= :from`;
   }
 

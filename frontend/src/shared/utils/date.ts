@@ -10,15 +10,11 @@ const toLocalISODate = (date: Date): string => {
 
 export const getTodayISODate = (): string => toLocalISODate(new Date());
 
-/** Hour (24h) from which a new Sale / Income entry counts toward the next business day. */
-export const BUSINESS_DAY_CUTOFF_HOUR = 18;
-
 /** The business day a Sale / Income entry made right now belongs to, as YYYY-MM-DD:
- *  at or after 6 PM it is the next day, and Sunday (closed) rolls to Monday — so Saturday
- *  after 6 PM → Monday. Mirrors backend/helper/businessDate.js#getBusinessDate. */
+ *  today's date, except Sunday (closed) rolls to Monday. Mirrors
+ *  backend/helper/businessDate.js#getBusinessDate. */
 export const getBusinessISODate = (): string => {
   const date = new Date();
-  if (date.getHours() >= BUSINESS_DAY_CUTOFF_HOUR) date.setDate(date.getDate() + 1);
   if (date.getDay() === 0) date.setDate(date.getDate() + 1);
   return toLocalISODate(date);
 };

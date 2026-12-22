@@ -206,8 +206,7 @@ const Sells = () => {
   const initialSerialReview = searchParams.get("serialReview") === "1";
 
   // Filters State
-  // No date range by default. The "Today" button narrows to today's calendar date only (not the
-  // business date, which rolls to tomorrow after 6 PM).
+  // No date range by default. The "Today" button narrows to today's calendar date only.
   const [today] = useState(getTodayISODate);
   const [appliedFilters, setAppliedFilters] = useState<SalesFilters>({
     ...(initialSerialReview ? { needsSerialReview: true } : {}),
@@ -222,7 +221,7 @@ const Sells = () => {
   const totalsFilters: SalesFilters = {
     ...appliedFilters,
     page: undefined,
-    // Month totals run to the business date so sales entered after 6 PM (dated tomorrow) still count.
+    // Month totals run to the business date (Sunday sales are dated Monday) so they still count.
     ...(hasDateFilter ? {} : { startDate: getFirstOfMonthISODate(), endDate: getBusinessISODate() }),
   };
   const totalsPeriodLabel =
@@ -445,8 +444,8 @@ const Sells = () => {
   const [manualSellingAmount, setManualSellingAmount] = useState<string>("0");
   const [sellingAmountManuallyEdited, setSellingAmountManuallyEdited] = useState(false);
   const [notes, setNotes] = useState("");
-  // The date this sale counts toward — defaults to the business day (after 6 PM → next day,
-  // Saturday after 6 PM → Monday), editable, and shows the saved
+  // The date this sale counts toward — defaults to the business day (today, Sunday → Monday),
+  // editable, and shows the saved
   // value again when reopening an existing sale in Edit (see openEditModal).
   const [saleDate, setSaleDate] = useState(getBusinessISODate);
   // Cancel-sale dialog (restock / write-off) — the sale awaiting confirmation.

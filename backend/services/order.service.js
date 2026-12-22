@@ -630,7 +630,7 @@ const createOrder = async ({
         fulfillmentStatus: "PENDING",
         status: "PENDING",
         notes: notes || null,
-        // Defaults to the business day: after 6 PM → next day, Saturday after 6 PM → Monday.
+        // Defaults to the business day: today, with Sunday rolling to Monday.
         saleDate: saleDate || getBusinessDate(),
         createdBy: userId,
         leadId: leadId || null,

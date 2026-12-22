@@ -20,8 +20,8 @@ const parseISO = (value: string) => {
 
 /**
  * Date range for a preset. "Today" is the calendar date only. Week/Month run to the business
- * date (an entry made after 6 PM is dated the next business day) so tonight's entries aren't
- * missed. The week starts on Monday (the business is closed on Sunday).
+ * date (an entry made on Sunday is dated Monday) so those entries aren't missed. The week
+ * starts on Monday (the business is closed on Sunday).
  */
 export const getPresetRange = (preset: Exclude<RangePreset, "custom">): { from: string; to: string } => {
   if (preset === "today") {

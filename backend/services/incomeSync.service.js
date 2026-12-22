@@ -43,8 +43,7 @@ const buildSaleProductSummary = async (saleId, { transaction } = {}) => {
  */
 const createIncomeForSale = async (sale, { transaction, userId }) => {
   const { productName, serialNumber } = await buildSaleProductSummary(sale.id, { transaction });
-  // Business day, not calendar day: a sale entered after 6 PM counts as the next day
-  // (Saturday after 6 PM → Monday) — see helper/businessDate.js.
+  // Business day: today's IST date, with Sunday rolling to Monday — see helper/businessDate.js.
   const entryDate = getBusinessDate();
 
   await AccountEntry.create(
