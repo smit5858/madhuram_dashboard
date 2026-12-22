@@ -1,7 +1,7 @@
 const { Op } = require("sequelize");
 const dayjs = require("dayjs");
 const { AccountEntry, SaleItem, Product, SerialUnit } = require("../models");
-const { getBusinessDate } = require("../helper/businessDate");
+const { getTodayIST } = require("../helper/businessDate");
 
 /**
  * Income keeps exactly one row per Sale (see order.service.js#createOrder), so a multi-item
@@ -43,8 +43,8 @@ const buildSaleProductSummary = async (saleId, { transaction } = {}) => {
  */
 const createIncomeForSale = async (sale, { transaction, userId }) => {
   const { productName, serialNumber } = await buildSaleProductSummary(sale.id, { transaction });
-  // Business day: today's IST date, with Sunday rolling to Monday — see helper/businessDate.js.
-  const entryDate = getBusinessDate();
+  // Today's IST date — see helper/businessDate.js.
+  const entryDate = getTodayIST();
 
   await AccountEntry.create(
     {

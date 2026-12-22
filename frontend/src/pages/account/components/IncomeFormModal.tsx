@@ -11,7 +11,7 @@ import FormikSelect from "@/shared/components/formik-fields/FormikSelect";
 import FormikDate from "@/shared/components/formik-fields/FormikDate";
 import { incomeEntrySchema, type IncomeEntryFormValues } from "@/validation/income.validation";
 import { PAYMENT_METHOD_OPTIONS, requiresBankAccount } from "@/shared/constants/paymentMethod";
-import { getBusinessISODate } from "@/shared/utils/date";
+import { getTodayISODate } from "@/shared/utils/date";
 import { normalizePhoneDigits } from "@/shared/utils/phone";
 
 interface ApiErrorLike {
@@ -44,7 +44,7 @@ const IncomeFormModal = ({ entry, onClose }: IncomeFormModalProps) => {
     productName: entry?.productName || "",
     serialNumber: entry?.serialNumber || "",
     amount: entry?.amount !== undefined && entry?.amount !== null ? String(entry.amount) : "",
-    entryDate: entry?.entryDate || getBusinessISODate(),
+    entryDate: entry?.entryDate || getTodayISODate(),
     paymentMethod: entry?.paymentMethod || "",
     bankAccountId: entry?.bankAccountId ? String(entry.bankAccountId) : "",
     description: entry?.description || "",

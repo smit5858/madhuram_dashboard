@@ -36,7 +36,7 @@ import ProductSearchSelect from "@/pages/sells/components/ProductSearchSelect";
 import PaymentsEditor from "@/pages/sells/components/PaymentsEditor";
 import { validatePaymentRows, sumPaymentRows, needsBankAccount, PAYMENT_ENTRY_METHODS, type PaymentRow, type PaymentEntryMethod } from "@/pages/sells/utils/paymentRows";
 import { blurNumberInputOnWheel } from "@/shared/utils/input";
-import { formatDisplayDate, getBusinessISODate, getFirstOfMonthISODate, getTodayISODate } from "@/shared/utils/date";
+import { formatDisplayDate, getFirstOfMonthISODate, getTodayISODate } from "@/shared/utils/date";
 import { normalizePhoneDigits, formatPhoneDisplay } from "@/shared/utils/phone";
 import { FEED_BATCH_SIZE } from "@/shared/constants/pagination";
 import { flattenUniqueById, getNextPageParam } from "@/shared/utils/pagination";
@@ -221,8 +221,8 @@ const Sells = () => {
   const totalsFilters: SalesFilters = {
     ...appliedFilters,
     page: undefined,
-    // Month totals run to the business date (Sunday sales are dated Monday) so they still count.
-    ...(hasDateFilter ? {} : { startDate: getFirstOfMonthISODate(), endDate: getBusinessISODate() }),
+    // Month totals run from the 1st of the month to today.
+    ...(hasDateFilter ? {} : { startDate: getFirstOfMonthISODate(), endDate: getTodayISODate() }),
   };
   const totalsPeriodLabel =
     appliedFilters.startDate === today && appliedFilters.endDate === today
@@ -444,10 +444,9 @@ const Sells = () => {
   const [manualSellingAmount, setManualSellingAmount] = useState<string>("0");
   const [sellingAmountManuallyEdited, setSellingAmountManuallyEdited] = useState(false);
   const [notes, setNotes] = useState("");
-  // The date this sale counts toward — defaults to the business day (today, Sunday → Monday),
-  // editable, and shows the saved
-  // value again when reopening an existing sale in Edit (see openEditModal).
-  const [saleDate, setSaleDate] = useState(getBusinessISODate);
+  // The date this sale counts toward — defaults to today, editable, and shows the
+  // saved value again when reopening an existing sale in Edit (see openEditModal).
+  const [saleDate, setSaleDate] = useState(getTodayISODate);
   // Cancel-sale dialog (restock / write-off) — the sale awaiting confirmation.
   const [saleToCancel, setSaleToCancel] = useState<SaleData | null>(null);
   // Starts empty rather than with one blank placeholder row — an untouched placeholder used to
@@ -809,7 +808,7 @@ const Sells = () => {
     setManualSellingAmount("0");
     setSellingAmountManuallyEdited(false);
     setNotes("");
-    setSaleDate(getBusinessISODate());
+    setSaleDate(getTodayISODate());
     setItems([]);
     setOriginalItemsById({});
     setRemovedItemIds([]);
@@ -844,7 +843,7 @@ const Sells = () => {
     setCourierName(courierNameIsOther ? COURIER_COMPANY_OTHER : savedCourierName);
     setOtherCourierName(courierNameIsOther ? savedCourierName : "");
     setCourierCharge(String(sale.courierCharge ?? 0));
-    setSaleDate(sale.saleDate || (sale.createdAt ? sale.createdAt.slice(0, 10) : getBusinessISODate()));
+    setSaleDate(sale.saleDate || (sale.createdAt ? sale.createdAt.slice(0, 10) : getTodayISODate()));
     // The draft payment rows start empty on Edit — they represent NEW payment(s) to add on top
     // of whatever's already been collected. The sale's actual payment history is loaded
     // separately below (existingPayments) and shown as its own editable list.

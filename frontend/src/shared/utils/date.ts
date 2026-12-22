@@ -10,15 +10,6 @@ const toLocalISODate = (date: Date): string => {
 
 export const getTodayISODate = (): string => toLocalISODate(new Date());
 
-/** The business day a Sale / Income entry made right now belongs to, as YYYY-MM-DD:
- *  today's date, except Sunday (closed) rolls to Monday. Mirrors
- *  backend/helper/businessDate.js#getBusinessDate. */
-export const getBusinessISODate = (): string => {
-  const date = new Date();
-  if (date.getDay() === 0) date.setDate(date.getDate() + 1);
-  return toLocalISODate(date);
-};
-
 /** First day of the current month as YYYY-MM-DD, local timezone (same convention as
  *  getTodayISODate above). */
 export const getFirstOfMonthISODate = (): string => {

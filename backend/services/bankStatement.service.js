@@ -14,7 +14,7 @@ const { BUSINESS_ENTRY_SQL, PERSONAL_ENTRY_SQL } = require("../helper/personalSc
  *  A. Income rows that carry their own bankAccountId, or aren't Sale/Customer-Ledger synced
  *     (manual entries, courier, ...): one line for the whole amount. Account: that bank if
  *     set, else Cash when paymentMethod = 'Cash', else Unassigned.
- *  B. Sale-synced rows: one line per sale_payments row, dated by the business date of the
+ *  B. Sale-synced rows: one line per sale_payments row, dated by the IST date of the
  *     payment (helper/businessDate.js#businessDateSql), so a later instalment shows on the day
  *     it was received rather than on the sale date. Account: payment's bank, else Cash for a
  *     Cash payment, else Unassigned.
@@ -59,7 +59,7 @@ const addDays = (dateStr, days) => {
   return d.toISOString().slice(0, 10);
 };
 
-// Midnight IST at the end of `dateStr` as a UTC DATETIME string, i.e. where one business day ends.
+// Midnight IST at the end of `dateStr` as a UTC DATETIME string, i.e. where that day ends.
 const businessDayEndUtc = (dateStr) => `${dateStr} 18:30:00`;
 
 // A branch A/F column that must not reveal anything about a personal entry.
@@ -77,13 +77,12 @@ const accountKeySql = (bankColumn, methodColumn) =>
 const buildLinesSql = ({ from, to }, { fromOpeningDates = true } = {}) => {
   const replacements = { to, toTs: businessDayEndUtc(to) };
   const entryDateCond = from ? "a.entryDate BETWEEN :from AND :to" : "a.entryDate <= :to";
-  // Business date D covers createdAt from 00:00 IST on D (on D-1 for a Monday, since Sunday
-  // rolls forward) up to the end of D in IST. The createdAt bounds use the index; the exact
-  // business-date check then trims the edges.
+  // Date D covers createdAt from 00:00 IST on D up to the end of D in IST. The createdAt bounds
+  // use the index; the exact date check then trims the edges.
   let paymentDateCond = `p.createdAt < :toTs AND ${PAYMENT_BUSINESS_DATE} <= :to`;
   if (from) {
     replacements.from = from;
-    replacements.fromTs = businessDayEndUtc(addDays(from, -2));
+    replacements.fromTs = businessDayEndUtc(addDays(from, -1));
     paymentDateCond = `p.createdAt >= :fromTs AND ${paymentDateCond} AND ${PAYMENT_BUSINESS_DATE} >= :from`;
   }
 

@@ -7,7 +7,7 @@ const inventoryService = require("./inventory.service");
 const { notify } = require("./notification.service");
 const { createIncomeForSale, removeIncomeForSale, removeIncomeForCourier, syncIncomeForSaleUpdate } = require("./incomeSync.service");
 const { recalculateDay } = require("./dailyBalance.service");
-const { getBusinessDate } = require("../helper/businessDate");
+const { getTodayIST } = require("../helper/businessDate");
 const customerLedgerService = require("./customerLedger.service");
 const { recalculateCourierChargeForDates } = require("./courierCharge.service");
 
@@ -630,8 +630,8 @@ const createOrder = async ({
         fulfillmentStatus: "PENDING",
         status: "PENDING",
         notes: notes || null,
-        // Defaults to the business day: today, with Sunday rolling to Monday.
-        saleDate: saleDate || getBusinessDate(),
+        // Defaults to today's IST date.
+        saleDate: saleDate || getTodayIST(),
         createdBy: userId,
         leadId: leadId || null,
         to: to || "Madhuram Motor",
