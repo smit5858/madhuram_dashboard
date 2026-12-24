@@ -1827,6 +1827,20 @@ const applySerialAssignment = async (unit, { status, saleItemId, userId }, { tra
         await item.save({ transaction: t });
       }
     }
+
+    // RESERVED vs SOLD follows the line, not the dropdown: a unit backing a not-yet-dispatched
+    // slot must be RESERVED (dispatch only counts RESERVED units against allocatedQuantity), and
+    // one backing an already-shipped slot must be SOLD. Otherwise a unit set SOLD from the Product
+    // page on an undispatched line blocks Out for Delivery with "Select N more serial number(s)"
+    // even though the serial shows as assigned. A backorder fill above already booked the slot
+    // to match the chosen status, so it's left as chosen.
+    if (SALE_LINKED_SERIAL_STATUSES.includes(status) && !filledBackorderItem) {
+      const othersWith = (s) =>
+        SerialUnit.count({ where: { saleItemId: item.id, status: s, id: { [Op.ne]: unit.id } }, transaction: t });
+      const [reservedOthers, soldOthers] = [await othersWith("RESERVED"), await othersWith("SOLD")];
+      if ((item.allocatedQuantity || 0) > reservedOthers) status = "RESERVED";
+      else if ((item.fulfilledQuantity || 0) - (item.returnedQuantity || 0) > soldOthers) status = "SOLD";
+    }
   }
 
   // A unit taken off a line that hasn't been dispatched yet (assigned by mistake, wrong serial,
