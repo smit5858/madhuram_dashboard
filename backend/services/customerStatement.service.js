@@ -32,7 +32,7 @@ const describeSaleItems = (entry) => {
 
 // Generates a printable PDF account statement for one customer — same pdfkit + letterhead
 // pattern as salesExport.service.js#generateSalesPdf.
-function generateCustomerStatementPdf(customer, balance, entries, res) {
+function generateCustomerStatementPdf(customer, balance, entries, res, { startDate, endDate } = {}) {
   const doc = new PDFDocument({ size: "A4", margin: 40 });
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `attachment; filename="statement-${customer.id}-${Date.now()}.pdf"`);
@@ -63,6 +63,12 @@ function generateCustomerStatementPdf(customer, balance, entries, res) {
   doc.font("Helvetica").fontSize(10).fillColor("#444444").text(`Phone: ${customer.phone || "—"}`, startX, y);
   y += 14;
   doc.text(`Statement Date: ${dayjs().format("DD-MM-YYYY")}`, startX, y);
+  if (startDate || endDate) {
+    const from = startDate ? dayjs(startDate).format("DD-MM-YYYY") : "Beginning";
+    const to = endDate ? dayjs(endDate).format("DD-MM-YYYY") : dayjs().format("DD-MM-YYYY");
+    y += 14;
+    doc.text(`Transactions: ${from} to ${to}`, startX, y);
+  }
   y += 20;
 
   const balanceColor = balance.status === "ADVANCE" ? "#059669" : balance.status === "PENDING" ? "#e11d48" : "#475569";
@@ -97,7 +103,7 @@ function generateCustomerStatementPdf(customer, balance, entries, res) {
   drawColumnHeader();
 
   if (entries.length === 0) {
-    doc.fillColor("#666666").text("No transactions recorded yet.", startX, y + 6);
+    doc.fillColor("#666666").text(startDate || endDate ? "No transactions in this date range." : "No transactions recorded yet.", startX, y + 6);
   }
 
   entries.forEach((entry, index) => {

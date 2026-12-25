@@ -1,3 +1,4 @@
+const dayjs = require("dayjs");
 const sequelize = require("../config/db");
 const customerLedgerService = require("../services/customerLedger.service");
 const { generateCustomerStatementPdf } = require("../services/customerStatement.service");
@@ -229,11 +230,18 @@ exports.deleteEntry = async (req, res) => {
   }
 };
 
-// GET /customers/:id/ledger/statement.pdf
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const isValidDate = (value) => DATE_RE.test(value) && dayjs(value).format("YYYY-MM-DD") === value;
+
+// GET /customers/:id/ledger/statement.pdf?startDate=&endDate=
 exports.getStatementPdf = async (req, res) => {
   try {
-    const { customer, balance, entries } = await customerLedgerService.getCustomerLedger(req.params.id);
-    return generateCustomerStatementPdf(customer, balance, entries, res);
+    const { startDate, endDate } = req.query;
+    if ((startDate && !isValidDate(startDate)) || (endDate && !isValidDate(endDate))) {
+      return res.status(400).json({ success: false, message: "Dates must be valid (YYYY-MM-DD)" });
+    }
+    const { customer, balance, entries } = await customerLedgerService.getCustomerLedger(req.params.id, { startDate, endDate });
+    return generateCustomerStatementPdf(customer, balance, entries, res, { startDate, endDate });
   } catch (err) {
     return errorResponse(res, err);
   }

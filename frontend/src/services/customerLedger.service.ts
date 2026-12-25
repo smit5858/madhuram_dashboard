@@ -84,8 +84,8 @@ const deleteLedgerEntry = (customerId: number, entryId: number) =>
     `/customers/${customerId}/ledger/entries/${entryId}`
   );
 
-const downloadStatementPdf = (customerId: number) =>
-  httpService.get(`/customers/${customerId}/ledger/statement.pdf`, { responseType: "blob" });
+const downloadStatementPdf = (customerId: number, params?: { startDate?: string; endDate?: string }) =>
+  httpService.get(`/customers/${customerId}/ledger/statement.pdf`, { params, responseType: "blob" });
 
 export interface RecordManualDebitPayload {
   amount: number;

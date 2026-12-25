@@ -311,7 +311,15 @@ const Debited = () => {
                             <Edit2 className="h-4 w-4" />
                           </button>
                         )}
-                        <ShareStatementMenu customerId={debtor.id} customerName={debtor.name} customerPhone={debtor.phone} balance={debtor.balance} compact />
+                        <ShareStatementMenu
+                          customerId={debtor.id}
+                          customerName={debtor.name}
+                          customerPhone={debtor.phone}
+                          balance={debtor.balance}
+                          startDate={appliedFilters.startDate}
+                          endDate={appliedFilters.endDate}
+                          compact
+                        />
                       </div>
                     </td>
                   </tr>

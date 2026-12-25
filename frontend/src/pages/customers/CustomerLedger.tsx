@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import { useNavigate, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
-import { ArrowLeft, Plus, Edit2, Trash2, BadgePercent, Handshake } from "lucide-react";
+import { ArrowLeft, Plus, Edit2, Trash2, BadgePercent, Handshake, RotateCcw } from "lucide-react";
 import { type RootState } from "@/store/store";
 import customerLedgerService, { type LedgerEntry } from "@/services/customerLedger.service";
 import BalanceBadge from "@/shared/components/BalanceBadge";
@@ -14,7 +14,8 @@ import { PAID_ROW_CLASS, SETTLED_ROW_CLASS } from "@/shared/constants/settledRow
 import DeleteLedgerEntryModal from "./components/DeleteLedgerEntryModal";
 import ShareStatementMenu from "./components/ShareStatementMenu";
 import SaleItemsModal from "./components/SaleItemsModal";
-import { formatDisplayDate } from "@/shared/utils/date";
+import TodayFilterButton from "@/shared/components/TodayFilterButton";
+import { formatDisplayDate, getTodayISODate } from "@/shared/utils/date";
 import { formatPhoneDisplay } from "@/shared/utils/phone";
 
 interface ApiErrorLike {
@@ -41,6 +42,11 @@ const CustomerLedger = () => {
   // Only Admin/Account manage the ledger (record/edit payments) — enforced the same way on the
   // backend (customerLedger.controller.js#isLedgerManager). Delete stays Admin-only below.
   const canManage = auth.role === "Admin" || auth.role === "Account";
+
+  // Filters the transaction list and the PDF statement; the balance always covers the full history.
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const today = getTodayISODate();
 
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isDiscountModalOpen, setIsDiscountModalOpen] = useState(false);
@@ -94,7 +100,9 @@ const CustomerLedger = () => {
   const pendingAmount = balance.status === "PENDING" ? Math.abs(balance.amount) : 0;
   // The backend query returns oldest first and the statement PDF shares it, so reverse only here to
   // show the latest date on top.
-  const latestFirstEntries = [...entries].reverse();
+  const latestFirstEntries = entries
+    .filter((entry) => (!startDate || entry.transactionDate >= startDate) && (!endDate || entry.transactionDate <= endDate))
+    .reverse();
 
   return (
     <div className="p-6 bg-white rounded-xl shadow-md flex flex-col gap-6">
@@ -117,8 +125,50 @@ const CustomerLedger = () => {
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/50 p-4">
         <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">Transaction History</h2>
-        <div className="flex items-center gap-2">
-          <ShareStatementMenu customerId={id} customerName={customer.name} customerPhone={customer.phone} balance={balance} />
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            aria-label="From date"
+            title="From date"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            className="rounded-full border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-700 focus:border-[#3d6fe0] focus:outline-none"
+          />
+          <input
+            type="date"
+            aria-label="To date"
+            title="To date"
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            className="rounded-full border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-700 focus:border-[#3d6fe0] focus:outline-none"
+          />
+          <TodayFilterButton
+            active={startDate === today && endDate === today}
+            onClick={() => {
+              setStartDate(today);
+              setEndDate(today);
+            }}
+          />
+          {(startDate || endDate) && (
+            <button
+              type="button"
+              onClick={() => {
+                setStartDate("");
+                setEndDate("");
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Reset
+            </button>
+          )}
+          <ShareStatementMenu
+            customerId={id}
+            customerName={customer.name}
+            customerPhone={customer.phone}
+            balance={balance}
+            startDate={startDate}
+            endDate={endDate}
+          />
           {canManage && balance.status === "ADVANCE" && (
             <button
               type="button"
@@ -150,9 +200,11 @@ const CustomerLedger = () => {
       </div>
 
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        {entries.length === 0 ? (
+        {latestFirstEntries.length === 0 ? (
           <div className="flex min-h-50 flex-col items-center justify-center p-6 text-center">
-            <p className="text-sm font-medium text-slate-500">No transactions recorded yet.</p>
+            <p className="text-sm font-medium text-slate-500">
+              {entries.length === 0 ? "No transactions recorded yet." : "No transactions in this date range."}
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">

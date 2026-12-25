@@ -11,13 +11,16 @@ interface ShareStatementMenuProps {
   balance: LedgerBalance | null | undefined;
   /** Compact icon-only trigger for use inside a table row; full button otherwise. */
   compact?: boolean;
+  /** Limits the PDF's transactions to this range (YYYY-MM-DD); all transactions when omitted. */
+  startDate?: string;
+  endDate?: string;
 }
 
 /** Share → WhatsApp / PDF (spec §15/§16). WhatsApp opens a wa.me link with a text summary only —
  *  there's no public/unauthenticated file host to embed a PDF link in, so the statement itself is
  *  a separate authenticated download (same as the existing Sales export's blob-download pattern
  *  in Sells.tsx#handleExport) rather than exposed via an open URL. */
-const ShareStatementMenu = ({ customerId, customerName, customerPhone, balance, compact }: ShareStatementMenuProps) => {
+const ShareStatementMenu = ({ customerId, customerName, customerPhone, balance, compact, startDate, endDate }: ShareStatementMenuProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
 
@@ -43,7 +46,7 @@ const ShareStatementMenu = ({ customerId, customerName, customerPhone, balance, 
   const handlePdf = async () => {
     setIsDownloading(true);
     try {
-      const res = await customerLedgerService.downloadStatementPdf(customerId);
+      const res = await customerLedgerService.downloadStatementPdf(customerId, { startDate: startDate || undefined, endDate: endDate || undefined });
       const blob = new Blob([res.data], { type: "application/pdf" });
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");

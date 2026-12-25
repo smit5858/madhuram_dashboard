@@ -547,7 +547,8 @@ const entryIncludes = [
   },
 ];
 
-const getCustomerLedger = async (customerId) => {
+// `startDate`/`endDate` narrow only the entries returned — the balance is always the full-history one.
+const getCustomerLedger = async (customerId, { startDate, endDate } = {}) => {
   const customer = await Customer.findByPk(customerId);
   if (!customer) {
     const err = new Error("Customer not found");
@@ -555,8 +556,15 @@ const getCustomerLedger = async (customerId) => {
     throw err;
   }
 
+  const where = { customerId };
+  if (startDate || endDate) {
+    where.transactionDate = {};
+    if (startDate) where.transactionDate[Op.gte] = startDate;
+    if (endDate) where.transactionDate[Op.lte] = endDate;
+  }
+
   const entries = await CustomerLedgerEntry.findAll({
-    where: { customerId },
+    where,
     include: entryIncludes,
     order: [
       ["transactionDate", "ASC"],
