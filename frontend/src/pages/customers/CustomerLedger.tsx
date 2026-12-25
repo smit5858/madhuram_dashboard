@@ -10,7 +10,7 @@ import BalanceBadge from "@/shared/components/BalanceBadge";
 import LedgerPaymentModal from "./components/LedgerPaymentModal";
 import LedgerDiscountModal from "./components/LedgerDiscountModal";
 import SettleAdvanceModal from "./components/SettleAdvanceModal";
-import { SETTLED_ROW_CLASS } from "@/shared/constants/settledRow";
+import { PAID_ROW_CLASS, SETTLED_ROW_CLASS } from "@/shared/constants/settledRow";
 import DeleteLedgerEntryModal from "./components/DeleteLedgerEntryModal";
 import ShareStatementMenu from "./components/ShareStatementMenu";
 import SaleItemsModal from "./components/SaleItemsModal";
@@ -170,7 +170,12 @@ const CustomerLedger = () => {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {latestFirstEntries.map((entry, index) => (
-                  <tr key={entry.id} className={`transition-colors ${entry.type === "SETTLEMENT" ? SETTLED_ROW_CLASS : "hover:bg-slate-50/70"}`}>
+                  <tr
+                    key={entry.id}
+                    className={`transition-colors ${
+                      entry.type === "SETTLEMENT" ? SETTLED_ROW_CLASS : entry.settledByPayment ? PAID_ROW_CLASS : "hover:bg-slate-50/70"
+                    }`}
+                  >
                     <td className="px-4 py-3.5 font-mono text-slate-400">{index + 1}</td>
                     <td className="px-4 py-3.5 whitespace-nowrap">{formatDisplayDate(entry.transactionDate)}</td>
                     <td className="px-4 py-3.5">

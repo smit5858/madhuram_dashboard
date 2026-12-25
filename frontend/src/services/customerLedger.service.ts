@@ -26,6 +26,8 @@ export interface LedgerEntry {
   note?: string | null;
   creator?: { id: number; name: string } | null;
   createdAt?: string;
+  /** True for the payment that cleared the customer's dues to exactly 0. */
+  settledByPayment?: boolean;
 }
 
 export interface LedgerCustomer {
@@ -137,8 +139,10 @@ export interface DebtorRow {
   balance: LedgerBalance;
   totalPurchase: number;
   totalPaid: number;
-  /** Advance closed out via "Settle Advance" — 0 if never settled. */
+  /** Advance closed out via "Settle Advance" in the current cycle — 0 if none. */
   totalSettled: number;
+  /** True when the customer is at 0 because their last payment cleared all dues. */
+  settledByPayment: boolean;
   lastTransactionDate: string | null;
   /** This customer's own manually-added debit (Debited's Add form), if any — the record the
    *  main table's Edit action targets. Null if their balance comes only from sales/payments. */

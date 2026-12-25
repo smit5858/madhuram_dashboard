@@ -9,7 +9,7 @@ import customerLedgerService, { type DebtorFilters, type DebtorRow } from "@/ser
 import BalanceBadge from "@/shared/components/BalanceBadge";
 import ShareStatementMenu from "@/pages/customers/components/ShareStatementMenu";
 import SettleAdvanceModal from "@/pages/customers/components/SettleAdvanceModal";
-import { SETTLED_ROW_CLASS } from "@/shared/constants/settledRow";
+import { PAID_ROW_CLASS, SETTLED_ROW_CLASS } from "@/shared/constants/settledRow";
 import DebitedFormModal from "./components/DebitedFormModal";
 import { useDebounce } from "@/hook/useDebounce";
 import { formatDisplayDate, getTodayISODate } from "@/shared/utils/date";
@@ -252,7 +252,13 @@ const Debited = () => {
                 {debtors.map((debtor, idx) => (
                   <tr
                     key={debtor.id}
-                    className={debtor.balance.status !== "PENDING" && debtor.totalSettled > 0 ? SETTLED_ROW_CLASS : "hover:bg-gray-50"}
+                    className={
+                      debtor.settledByPayment
+                        ? PAID_ROW_CLASS
+                        : debtor.balance.status !== "PENDING" && debtor.totalSettled > 0
+                          ? SETTLED_ROW_CLASS
+                          : "hover:bg-gray-50"
+                    }
                   >
                     <td className="px-4 py-3 whitespace-nowrap text-gray-500">{idx + 1}</td>
                     <td className="px-4 py-3 font-medium text-gray-900 whitespace-nowrap">{debtor.name}</td>
