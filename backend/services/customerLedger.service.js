@@ -109,6 +109,56 @@ const getCustomerBalances = async (customerIds) => {
   return map;
 };
 
+// Splits each customer's ledger into cycles: a cycle closes when the running balance reaches 0
+// (advance settled, or dues fully paid) and the next entry starts a new one from 0, so totals shown
+// next to a balance never include amounts that are already settled. Entries are walked in the order
+// they were recorded (id), not by transactionDate, so a backdated entry added after a settlement
+// still belongs to the new cycle. Summed in paise to keep the zero check exact.
+// Returns Map<customerId, { current, byEntryId }>; each cycle is { purchase, debit, credit, settled }
+// in rupees. purchase = SALE + MANUAL_DEBIT only, debit = every debit, and credit excludes the
+// settled advance, so credit - debit is always the cycle's balance.
+// `current` is the latest cycle — for a customer at 0, the one that just closed.
+const getLedgerCycles = async (customerIds) => {
+  const ids = [...new Set((customerIds || []).filter((id) => id != null))];
+  if (ids.length === 0) return new Map();
+
+  const rows = await CustomerLedgerEntry.findAll({
+    where: { customerId: { [Op.in]: ids } },
+    attributes: ["id", "customerId", "type", "amount"],
+    order: [["id", "ASC"]],
+    raw: true,
+  });
+
+  const map = new Map();
+  const cycles = [];
+  for (const row of rows) {
+    if (!map.has(row.customerId)) map.set(row.customerId, { current: null, balance: 0, byEntryId: new Map() });
+    const ledger = map.get(row.customerId);
+    if (ledger.balance === 0) {
+      ledger.current = { purchase: 0, debit: 0, credit: 0, settled: 0 };
+      cycles.push(ledger.current);
+    }
+
+    const paise = Math.round((parseFloat(row.amount) || 0) * 100);
+    const cycle = ledger.current;
+    if (row.type === "SETTLEMENT") {
+      cycle.settled -= paise;
+      cycle.credit += paise;
+    } else if (paise < 0) {
+      cycle.debit -= paise;
+      if (row.type === "SALE" || row.type === "MANUAL_DEBIT") cycle.purchase -= paise;
+    } else {
+      cycle.credit += paise;
+    }
+    ledger.balance += paise;
+    ledger.byEntryId.set(row.id, cycle);
+  }
+  for (const cycle of cycles) {
+    for (const key of Object.keys(cycle)) cycle[key] /= 100;
+  }
+  return map;
+};
+
 const recordSaleDebit = async ({ customerId, saleId, amount, transactionDate, userId }, { transaction } = {}) => {
   const parsedAmount = parseFloat(amount) || 0;
   if (parsedAmount <= 0) return null;
@@ -622,19 +672,6 @@ const getDebtors = async ({ search, startDate, endDate, page, limit, status } = 
     raw: true,
   });
 
-  // Total purchased/owed (SALE + MANUAL_DEBIT entries, as a positive amount) — combined with the
-  // authoritative `balance` below to derive totalPaid, so Total - Paid always equals the
-  // outstanding balance even when ADJUSTMENT entries exist (no separate/duplicate accounting for
-  // those). MANUAL_DEBIT must count here too, otherwise a customer whose balance comes only from
-  // a manually-added Debited record shows Total Purchase ₹0 while still carrying a balance.
-  const debitTotalRows = await CustomerLedgerEntry.findAll({
-    where: { type: { [Op.in]: ["SALE", "MANUAL_DEBIT"] } },
-    attributes: ["customerId", [sequelize.fn("SUM", sequelize.col("amount")), "total"]],
-    group: ["customerId"],
-    raw: true,
-  });
-  const totalPurchaseMap = new Map(debitTotalRows.map((row) => [row.customerId, Math.abs(parseFloat(row.total) || 0)]));
-
   const balanceMap = new Map(balanceRows.map((row) => [row.customerId, getBalanceStatus(row.total)]));
   const lastTransactionMap = new Map(balanceRows.map((row) => [row.customerId, row.lastTransactionDate]));
 
@@ -673,19 +710,11 @@ const getDebtors = async ({ search, startDate, endDate, page, limit, status } = 
 
   const matches = await Customer.findAll({ where, attributes: ["id", "name", "phone", "city"] });
 
-  const withBalance = matches.map((customer) => {
-    const balance = balanceMap.get(customer.id);
-    const totalPurchase = totalPurchaseMap.get(customer.id) || 0;
-    const outstanding = Math.max(0, -balance.amount);
-    const totalPaid = Math.max(0, totalPurchase - outstanding);
-    return {
-      ...customer.toJSON(),
-      balance,
-      totalPurchase,
-      totalPaid,
-      lastTransactionDate: lastTransactionMap.get(customer.id) || null,
-    };
-  });
+  const withBalance = matches.map((customer) => ({
+    ...customer.toJSON(),
+    balance: balanceMap.get(customer.id),
+    lastTransactionDate: lastTransactionMap.get(customer.id) || null,
+  }));
 
   // Latest transaction date first; id breaks same-date ties so pages stay stable.
   withBalance.sort((a, b) => String(b.lastTransactionDate || "").localeCompare(String(a.lastTransactionDate || "")) || a.id - b.id);
@@ -705,27 +734,28 @@ const getDebtors = async ({ search, startDate, endDate, page, limit, status } = 
         raw: true,
       })
     : [];
-  // Total advance settled per page row, so the list can highlight those customers.
-  const settlementRows = pageIds.length
-    ? await CustomerLedgerEntry.findAll({
-        where: { customerId: { [Op.in]: pageIds }, type: "SETTLEMENT" },
-        attributes: ["customerId", [sequelize.fn("SUM", sequelize.col("amount")), "total"]],
-        group: ["customerId"],
-        raw: true,
-      })
-    : [];
-  const settledMap = new Map(settlementRows.map((row) => [row.customerId, Math.abs(parseFloat(row.total) || 0)]));
+  // Purchase/paid/settled totals cover the current cycle only — see getLedgerCycles.
+  const cycles = await getLedgerCycles(pageIds);
 
+  // Only a record from the current cycle is editable — an already settled one is history.
   const manualDebitMap = new Map();
   for (const row of manualDebitRows) {
+    const ledger = cycles.get(row.customerId);
+    if (ledger?.byEntryId.get(row.id) !== ledger?.current) continue;
     if (!manualDebitMap.has(row.customerId)) manualDebitMap.set(row.customerId, row);
   }
 
   const customers = pageOfCustomers.map((c) => {
     const manualDebitRow = manualDebitMap.get(c.id);
+    const cycle = cycles.get(c.id)?.current;
+    const totalPurchase = cycle?.purchase || 0;
+    // Derived from the authoritative balance, so Total - Paid always equals the outstanding.
+    const outstanding = Math.max(0, -c.balance.amount);
     return {
       ...c,
-      totalSettled: settledMap.get(c.id) || 0,
+      totalPurchase,
+      totalPaid: Math.max(0, totalPurchase - outstanding),
+      totalSettled: cycle?.settled || 0,
       manualDebitEntry: manualDebitRow
         ? {
             id: manualDebitRow.id,
@@ -788,6 +818,7 @@ module.exports = {
   getBalanceStatus,
   getCustomerBalance,
   getCustomerBalances,
+  getLedgerCycles,
   recordSaleDebit,
   updateSaleDebit,
   syncSaleLedger,

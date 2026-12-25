@@ -9,6 +9,7 @@ const { checkPassword } = require("../helper/common");
 const { recalculateDay, getPreviousClosing } = require("../services/dailyBalance.service");
 const { exportAccountEntries, INCOME_EXPORT_COLUMNS } = require("../services/accountExport.service");
 const { computeOrderTotal } = require("../services/order.service");
+const { getLedgerCycles } = require("../services/customerLedger.service");
 const { moveBlockReason, rejectIfPersonal } = require("../helper/personalScope");
 const { notify } = require("../services/notification.service");
 
@@ -90,9 +91,9 @@ const attachBankPayments = async (rows) => {
  *  - referenceType "sale", or a ledger entry tied to a sale: that Sale's order total
  *    (sellingAmount + courierCharge, see order.service.js#computeOrderTotal), collectedAmount and
  *    pendingAmount — scope "sale".
- *  - a customer-level ledger payment (no saleId): the customer's whole ledger — debits as total,
- *    credits as paid, pending = -SUM(amount) floored at 0 (same balance customerLedger.service.js
- *    computes) — scope "customer".
+ *  - a customer-level ledger payment (no saleId): the ledger cycle that payment belongs to — debits
+ *    as total, credits as paid, the rest pending. Amounts settled before or after that cycle are
+ *    not included (see customerLedger.service.js#getLedgerCycles) — scope "customer".
  * Manual income entries have no source bill, so they're left alone.
  */
 const attachPaymentSummary = async (rows) => {
@@ -110,23 +111,11 @@ const attachPaymentSummary = async (rows) => {
   const customerIds = [...new Set(list.filter((r) => !saleIdOf(r)).map(customerIdOf).filter(Boolean))];
   if (saleIds.length === 0 && customerIds.length === 0) return;
 
-  const [sales, customerTotals] = await Promise.all([
+  const [sales, ledgerCycles] = await Promise.all([
     saleIds.length
       ? Sale.findAll({ where: { id: saleIds }, attributes: ["id", "sellingAmount", "courierCharge", "collectedAmount", "pendingAmount"] })
       : [],
-    customerIds.length
-      ? CustomerLedgerEntry.findAll({
-          where: { customerId: customerIds },
-          attributes: [
-            "customerId",
-            [sequelize.literal("SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END)"), "debit"],
-            [sequelize.literal("SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END)"), "credit"],
-            [sequelize.fn("SUM", sequelize.col("amount")), "balance"],
-          ],
-          group: ["customerId"],
-          raw: true,
-        })
-      : [],
+    getLedgerCycles(customerIds),
   ]);
 
   const bySale = new Map(
@@ -140,21 +129,20 @@ const attachPaymentSummary = async (rows) => {
       },
     ])
   );
-  const byCustomer = new Map(
-    customerTotals.map((c) => [
-      c.customerId,
-      {
-        scope: "customer",
-        totalAmount: parseFloat(c.debit) || 0,
-        paidAmount: parseFloat(c.credit) || 0,
-        pendingAmount: Math.max(0, -(parseFloat(c.balance) || 0)),
-      },
-    ])
-  );
+  const customerSummaryOf = (r) => {
+    const cycle = ledgerCycles.get(customerIdOf(r))?.byEntryId.get(r.referenceId);
+    if (!cycle) return null;
+    return {
+      scope: "customer",
+      totalAmount: cycle.debit,
+      paidAmount: Math.max(0, cycle.credit),
+      pendingAmount: Math.max(0, Math.round((cycle.debit - cycle.credit) * 100) / 100),
+    };
+  };
 
   for (const r of list) {
     const saleId = saleIdOf(r);
-    const summary = saleId ? bySale.get(saleId) : byCustomer.get(customerIdOf(r));
+    const summary = saleId ? bySale.get(saleId) : customerSummaryOf(r);
     if (summary) r.dataValues.paymentSummary = summary;
   }
 };
