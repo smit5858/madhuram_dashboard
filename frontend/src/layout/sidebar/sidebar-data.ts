@@ -39,7 +39,14 @@ export interface SidebarItem {
  */
 export const ALL_SIDEBAR_ITEMS: SidebarItem[] = [
     { path: "/dashboard", name: "Dashboard" },
-    { path: "/products",  name: "Products"  },
+    {
+        path: "/products",
+        name: "Products",
+        children: [
+            { path: "/products", name: "Products" },
+            { path: "/products", navPath: "/products/historical-serials", name: "Add Historical Record" },
+        ],
+    },
     { path: "/software",  name: "Software"  },
     { path: "/sells",     name: "Sells"     },
     {
