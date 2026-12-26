@@ -129,10 +129,21 @@ const createIncome = async (r, sale, t) => {
   }
   const productId = product.id;
 
+  // Some of the most recent sheet rows turned out to already be tracked live (entered through
+  // the app itself, not just on paper) — skip any serial that already exists for this product
+  // rather than letting one collision abort the whole import.
+  const existingUnits = await SerialUnit.findAll({ where: { productId }, attributes: ["serialNumber"] });
+  const existingSerials = new Set(existingUnits.map((u) => u.serialNumber.toUpperCase()));
+  const skipped = [];
+
   const counts = { full_sale: 0, sold_no_price: 0, available: 0, return_only: 0, resold_pair: 0 };
 
   await sequelize.transaction(async (t) => {
     for (const a of actions) {
+      if (existingSerials.has(a.serial_number)) {
+        skipped.push({ kind: a.kind, serial_number: a.serial_number, line: a.line ?? `${a.first?.line}/${a.second?.line}` });
+        continue;
+      }
       counts[a.kind] = (counts[a.kind] || 0) + 1;
 
       if (a.kind === "return_only") {
@@ -228,6 +239,10 @@ const createIncome = async (r, sale, t) => {
   });
 
   console.log("Import transaction committed. Action counts:", counts);
+  if (skipped.length) {
+    console.log(`Skipped ${skipped.length} action(s) already tracked live (serial already existed):`);
+    skipped.forEach((s) => console.log(`  - [${s.kind}] ${s.serial_number} (source line ${s.line})`));
+  }
 
   const dates = Array.from(touchedDates).sort();
   console.log(`Recalculating daily balances for ${dates.length} dates...`);
