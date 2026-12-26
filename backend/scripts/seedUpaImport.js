@@ -17,6 +17,9 @@
 // Safe to delete after running once.
 const fs = require("fs");
 const path = require("path");
+// Same .env resolution as backend/server.js (project root, one level above backend/) — this
+// script is run standalone, so it never goes through server.js's own dotenv.config() call.
+require("dotenv").config({ path: path.resolve(__dirname, "..", "..", ".env"), override: true });
 const sequelize = require("../config/db");
 const { Product, Customer, Sale, SaleItem, SerialUnit, CustomerLedgerEntry, AccountEntry } = require("../models");
 const { recalculateDay } = require("../services/dailyBalance.service");
