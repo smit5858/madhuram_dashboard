@@ -48,6 +48,8 @@ import inventoryService, {
   type ReceiveSerializedPayload,
   type UpdateSerialUnitPayload,
   type SerialStatus,
+  type AddHistoricalSerialsPayload,
+  type AddHistoricalSerialsResult,
 } from "../../services/inventory.service";
 import AddressAutocompleteInput from "@/shared/components/AddressAutocompleteInput";
 import AutoPickedBadge from "@/shared/components/serials/AutoPickedBadge";
@@ -722,6 +724,177 @@ const ReceiveStockModal = ({
   );
 };
 
+/** One row of the Add Historical Serials form — a serial that was already sold/returned before
+ *  this system tracked it (or before it was entered here), with nothing more than who had it
+ *  and (optionally) when. */
+interface HistoricalSerialRowValues {
+  serialNumber: string;
+  customerName: string;
+  date: string;
+}
+
+const EMPTY_HISTORICAL_ROW: HistoricalSerialRowValues = { serialNumber: "", customerName: "", date: "" };
+
+/** Quick manual backfill for old paper records — always SOLD or RETURNED, never AVAILABLE (that's
+ *  what Receive Stock is for). Deliberately minimal: no price, no invoice, just serial history. */
+const AddHistoricalSerialsModal = ({ product, onClose }: { product: ProductData | null; onClose: () => void }) => {
+  const queryClient = useQueryClient();
+  const [status, setStatus] = useState<"SOLD" | "RETURNED">("SOLD");
+  const [rows, setRows] = useState<HistoricalSerialRowValues[]>([{ ...EMPTY_HISTORICAL_ROW }]);
+  const [result, setResult] = useState<AddHistoricalSerialsResult | null>(null);
+
+  const mutation = useMutation({
+    mutationFn: (payload: AddHistoricalSerialsPayload) => inventoryService.addHistoricalSerials(payload),
+    onSuccess: (res) => {
+      toast.success(res.data?.message || "Historical records added");
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      if (product) queryClient.invalidateQueries({ queryKey: ["product-detail", product.id] });
+      setResult(res.data?.data || null);
+      setRows([{ ...EMPTY_HISTORICAL_ROW }]);
+    },
+    onError: (err: ApiErrorLike) => {
+      toast.error(err.response?.data?.message || err.message || "Failed to add historical records");
+    },
+  });
+
+  if (!product) return null;
+
+  const updateRow = (idx: number, patch: Partial<HistoricalSerialRowValues>) =>
+    setRows((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
+  const addRow = () => setRows((prev) => [...prev, { ...EMPTY_HISTORICAL_ROW }]);
+  const removeRow = (idx: number) => setRows((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev));
+
+  const handleSubmit = () => {
+    const cleaned = rows
+      .map((r) => ({ serialNumber: r.serialNumber.trim(), customerName: r.customerName.trim(), date: r.date || undefined }))
+      .filter((r) => r.serialNumber);
+    if (cleaned.length === 0) {
+      toast.error("Enter at least one serial number");
+      return;
+    }
+    setResult(null);
+    mutation.mutate({ productId: product.id, status, rows: cleaned });
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-sm"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Add Historical Record — {product.name}</h3>
+            <p className="text-xs text-slate-500">Backfill old sold/returned serials. No price or invoice — just serial history.</p>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition">
+            <XCircle className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Status *</label>
+            <div className="flex gap-2">
+              {(["SOLD", "RETURNED"] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setStatus(s)}
+                  className={`flex-1 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                    status === s ? "border-[#3d6fe0] bg-[#3d6fe0]/10 text-[#3d6fe0]" : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  {s === "SOLD" ? "Sold" : "Returned"}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-[11px] text-slate-400">Applies to every row below. Use Receive Stock instead to add units that are actually in hand.</p>
+          </div>
+
+          <div className="space-y-2">
+            {rows.map((row, idx) => (
+              <div key={idx} className="grid grid-cols-[1.2fr_1.2fr_1fr_auto] gap-1.5 items-start">
+                <input
+                  type="text"
+                  value={row.serialNumber}
+                  onChange={(e) => updateRow(idx, { serialNumber: e.target.value })}
+                  placeholder="Serial number *"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-900 font-mono focus:border-[#3d6fe0] focus:bg-white focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={row.customerName}
+                  onChange={(e) => updateRow(idx, { customerName: e.target.value })}
+                  placeholder="Customer name"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-900 focus:border-[#3d6fe0] focus:bg-white focus:outline-none"
+                />
+                <input
+                  type="date"
+                  value={row.date}
+                  onChange={(e) => updateRow(idx, { date: e.target.value })}
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-2 text-xs text-slate-900 focus:border-[#3d6fe0] focus:bg-white focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => removeRow(idx)}
+                  disabled={rows.length === 1}
+                  className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-500 disabled:opacity-30 disabled:hover:bg-transparent transition"
+                >
+                  <XCircle className="h-4 w-4" />
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={addRow}
+              className="text-[11px] font-semibold text-[#3d6fe0] hover:text-[#3162d2]"
+            >
+              + Add another row
+            </button>
+          </div>
+
+          {result && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] space-y-1">
+              <p className="font-semibold text-emerald-600">{result.created.length} added</p>
+              {result.skipped.length > 0 && (
+                <div className="text-amber-600">
+                  <p className="font-semibold">{result.skipped.length} skipped:</p>
+                  <ul className="list-disc pl-4">
+                    {result.skipped.map((s, i) => (
+                      <li key={i}>
+                        {s.serialNumber || "(blank)"} — {s.reason}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition"
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={mutation.isPending}
+              className="rounded-lg bg-[#3d6fe0] px-5 py-2 text-xs font-semibold text-white shadow hover:bg-[#3162d2] disabled:opacity-50 transition"
+            >
+              {mutation.isPending ? "Saving..." : "Add Records"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 interface EditSerialUnitFormValues {
   serialNumber: string;
   purchasePrice: number | "";
@@ -1206,6 +1379,7 @@ const Products = () => {
   const [editingSerialUnit, setEditingSerialUnit] = useState<SerialUnitDetail | null>(null);
   const [reviewSerialSaleId, setReviewSerialSaleId] = useState<number | null>(null);
   const [receiveStockProduct, setReceiveStockProduct] = useState<ProductData | null>(null);
+  const [historicalSerialsProduct, setHistoricalSerialsProduct] = useState<ProductData | null>(null);
   const [isSerialLookupOpen, setIsSerialLookupOpen] = useState(false);
   const [dealerQuickAdd, setDealerQuickAdd] = useState<{
     open: boolean;
@@ -2410,6 +2584,13 @@ const Products = () => {
                         <div className="flex items-center gap-2 text-slate-500 font-medium">
                           <Barcode className="h-3.5 w-3.5" /> Serial Units {detailProduct.units && detailProduct.units.length > 0 && `(${detailProduct.units.length})`}
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => setHistoricalSerialsProduct(detailProduct)}
+                          className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-white transition"
+                        >
+                          + Add Historical
+                        </button>
                         {detailProduct.units && detailProduct.units.length > 0 && (
                           <div className="relative w-full max-w-56">
                             <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -2555,6 +2736,13 @@ const Products = () => {
           product={receiveStockProduct}
           dealers={dealers}
           onClose={() => setReceiveStockProduct(null)}
+        />
+      )}
+
+      {historicalSerialsProduct && (
+        <AddHistoricalSerialsModal
+          product={historicalSerialsProduct}
+          onClose={() => setHistoricalSerialsProduct(null)}
         />
       )}
 

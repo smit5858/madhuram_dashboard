@@ -100,6 +100,29 @@ const updateSerialUnit = (id: number, data: UpdateSerialUnitPayload) =>
 const deleteSerialUnit = (id: number) =>
   httpService.delete<{ success: boolean; message: string; data: { id: number } }>(`/inventory/serials/${id}`);
 
+export interface HistoricalSerialRow {
+  serialNumber: string;
+  customerName?: string;
+  date?: string;
+}
+
+export interface AddHistoricalSerialsPayload {
+  productId: number;
+  status: "SOLD" | "RETURNED";
+  rows: HistoricalSerialRow[];
+}
+
+export interface AddHistoricalSerialsResult {
+  created: SerialUnitData[];
+  skipped: { serialNumber: string; reason: string }[];
+}
+
+const addHistoricalSerials = (data: AddHistoricalSerialsPayload) =>
+  httpService.post<{ success: boolean; message: string; data: AddHistoricalSerialsResult }>(
+    "/inventory/historical-serials",
+    data
+  );
+
 export default {
   getSerials,
   getSerialById,
@@ -108,4 +131,5 @@ export default {
   getAssignableSaleLines,
   updateSerialUnit,
   deleteSerialUnit,
+  addHistoricalSerials,
 };

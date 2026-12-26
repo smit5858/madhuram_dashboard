@@ -116,6 +116,26 @@ exports.receiveStock = async (req, res) => {
   }
 };
 
+// POST /inventory/historical-serials — manual backfill of old paper records (serial + who had
+// it + optional date), always SOLD or RETURNED, never AVAILABLE. See inventoryService#addHistoricalSerials.
+exports.addHistoricalSerials = async (req, res) => {
+  try {
+    const user = req.user;
+    const { productId, status, rows } = req.body || {};
+    if (!productId) {
+      return res.status(400).json({ success: false, message: "productId is required" });
+    }
+    const result = await inventoryService.addHistoricalSerials({ productId, status, rows, userId: user.id });
+    return res.status(200).json({
+      success: true,
+      message: `${result.created.length} added, ${result.skipped.length} skipped`,
+      data: result,
+    });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
 // GET /inventory/serials?productId=&status=&serialNumber=
 // serialNumber is a partial, case-insensitive match — serials are only unique per product
 // (see serialUnit.model.js), so a search can legitimately return matches across products.

@@ -1697,6 +1697,57 @@ const updateSerialStatus = async ({ serialUnitId, status, userId, notes }, { tra
   });
 };
 
+// Quick manual backfill for historical paper records: one or more serials that were already
+// sold/returned before this system existed (or before they were tracked here), with nothing
+// more than who had it and (optionally) when. Deliberately minimal — no price, no invoice, no
+// Income/Ledger entry — this is pure serial-history bookkeeping, not a real transaction. Never
+// creates an AVAILABLE unit (that's what Receive Stock is for); status is always SOLD or
+// RETURNED. A serial that already exists for this product is skipped, not overwritten, so this
+// is always safe to re-run over a partially-entered batch.
+const addHistoricalSerials = async ({ productId, status, rows, userId }, { transaction } = {}) => {
+  return withTransaction(transaction, async (t) => {
+    if (!["SOLD", "RETURNED"].includes(status)) {
+      throw httpError("status must be SOLD or RETURNED", 400);
+    }
+    if (!Array.isArray(rows) || rows.length === 0) {
+      throw httpError("rows (an array of { serialNumber, customerName, date }) is required", 400);
+    }
+    const product = await Product.findByPk(productId, { transaction: t });
+    assertProduct(product);
+
+    const created = [];
+    const skipped = [];
+    for (const row of rows) {
+      const serialNumber = (row.serialNumber || "").trim();
+      if (!serialNumber) {
+        skipped.push({ serialNumber: row.serialNumber, reason: "Missing serial number" });
+        continue;
+      }
+      const existing = await SerialUnit.findOne({ where: { productId, serialNumber }, transaction: t });
+      if (existing) {
+        skipped.push({ serialNumber, reason: `Already exists (status: ${existing.status})` });
+        continue;
+      }
+      const customerName = (row.customerName || "").trim() || null;
+      const date = row.date || null;
+      const unit = await SerialUnit.create(
+        {
+          productId,
+          serialNumber,
+          status,
+          soldAt: status === "SOLD" && date ? date : null,
+          returnedAt: status === "RETURNED" && date ? date : null,
+          notes: `Manually added historical record.${customerName ? ` Customer: ${customerName}.` : ""}${date ? ` Date: ${date}.` : ""}`,
+          createdBy: userId || null,
+        },
+        { transaction: t }
+      );
+      created.push(unit);
+    }
+    return { created, skipped };
+  });
+};
+
 // Units tied to a sale — their serial number is what the invoice/income entry shows, and their
 // selling price is read from the SaleItem, so only purchase provenance stays editable on them.
 const SALE_LINKED_SERIAL_STATUSES = ["RESERVED", "SOLD"];
@@ -2050,6 +2101,7 @@ module.exports = {
   shipsViaCourier,
   adjustStock,
   updateSerialStatus,
+  addHistoricalSerials,
   getAssignableSaleLines,
   updateSerialUnit,
   deleteSerialUnit,
