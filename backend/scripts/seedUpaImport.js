@@ -222,6 +222,13 @@ const createIncome = async (r, sale, t) => {
           { status: "RETURNED" },
           { where: { productId, serialNumber: a.serial_number }, transaction: t }
         );
+        // The physical unit's saleItemId is about to move to the second sale (matching the
+        // app's own "saleItemId tracks the most recent sale" convention), so the first sale's
+        // item would otherwise look like it's still waiting for a serial to be assigned
+        // (getUnassignedSerialLines counts fulfilledQuantity - returnedQuantity - linked units).
+        // Marking it returned here is exactly what the app's real return flow (applyReturn) does.
+        item1.returnedQuantity = 1;
+        await item1.save({ transaction: t });
 
         const { item: item2 } = await createSaleAndItem(
           { ...a.second, buy_price: a.first.buy_price },
