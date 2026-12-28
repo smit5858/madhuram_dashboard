@@ -737,12 +737,15 @@ interface EditSerialUnitFormValues {
 const SERIAL_STATUS_OPTIONS: SerialStatus[] = ["AVAILABLE", "RESERVED", "SOLD", "RETURNED", "DAMAGED", "LOST"];
 
 /** Status filter shown above the product detail's Serial Units table ("" = every status). */
-type UnitStatusFilter = "" | Extract<SerialStatus, "AVAILABLE" | "SOLD" | "RETURNED">;
+type UnitStatusFilter = "" | SerialStatus;
 const UNIT_STATUS_FILTER_OPTIONS: { value: UnitStatusFilter; label: string }[] = [
   { value: "", label: "All" },
   { value: "AVAILABLE", label: "Available" },
+  { value: "RESERVED", label: "Reserved" },
   { value: "SOLD", label: "Sold" },
   { value: "RETURNED", label: "Returned" },
+  { value: "DAMAGED", label: "Damaged" },
+  { value: "LOST", label: "Lost" },
 ];
 
 const isSaleLinkedStatus = (status: SerialStatus) => status === "RESERVED" || status === "SOLD";
