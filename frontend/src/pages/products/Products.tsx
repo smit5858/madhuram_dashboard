@@ -735,6 +735,16 @@ interface EditSerialUnitFormValues {
 }
 
 const SERIAL_STATUS_OPTIONS: SerialStatus[] = ["AVAILABLE", "RESERVED", "SOLD", "RETURNED", "DAMAGED", "LOST"];
+
+/** Status filter shown above the product detail's Serial Units table ("" = every status). */
+type UnitStatusFilter = "" | Extract<SerialStatus, "AVAILABLE" | "SOLD" | "RETURNED">;
+const UNIT_STATUS_FILTER_OPTIONS: { value: UnitStatusFilter; label: string }[] = [
+  { value: "", label: "All" },
+  { value: "AVAILABLE", label: "Available" },
+  { value: "SOLD", label: "Sold" },
+  { value: "RETURNED", label: "Returned" },
+];
+
 const isSaleLinkedStatus = (status: SerialStatus) => status === "RESERVED" || status === "SOLD";
 
 /** Edits one already-received serial unit from the product detail's Serial Units table,
@@ -1204,6 +1214,7 @@ const Products = () => {
   // Customer preview of the product form's current (unsaved) values.
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [unitSearchQuery, setUnitSearchQuery] = useState("");
+  const [unitStatusFilter, setUnitStatusFilter] = useState<UnitStatusFilter>("");
   const [editingSerialUnit, setEditingSerialUnit] = useState<SerialUnitDetail | null>(null);
   const [reviewSerialSaleId, setReviewSerialSaleId] = useState<number | null>(null);
   const [receiveStockProduct, setReceiveStockProduct] = useState<ProductData | null>(null);
@@ -1291,6 +1302,7 @@ const Products = () => {
   const closeDetailModal = () => {
     setDetailProductId(null);
     setUnitSearchQuery("");
+    setUnitStatusFilter("");
   };
 
   const CREATE_SCHEMA_BY_TYPE: Record<ProductType, typeof createNonSerialSchema | typeof createSerializedSchema | typeof createSoftwareSchema | typeof createHardwareOrderBasedSchema> = {
@@ -2424,15 +2436,45 @@ const Products = () => {
                           </div>
                         )}
                       </div>
+                      {detailProduct.units && detailProduct.units.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mb-2">
+                          {UNIT_STATUS_FILTER_OPTIONS.map((opt) => {
+                            const isActive = unitStatusFilter === opt.value;
+                            const count = (detailProduct.units ?? []).filter((u) => !opt.value || u.status === opt.value).length;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                aria-pressed={isActive}
+                                onClick={() => setUnitStatusFilter(opt.value)}
+                                className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                                  isActive
+                                    ? "border-[#3d6fe0] bg-[#3d6fe0] text-white"
+                                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                                }`}
+                              >
+                                {opt.label} ({count})
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                       {!detailProduct.units || detailProduct.units.length === 0 ? (
                         <p className="text-slate-400">No serial units received yet.</p>
                       ) : (
                         (() => {
-                          const filteredUnits = detailProduct.units.filter((u) =>
-                            u.serialNumber.toLowerCase().includes(unitSearchQuery.trim().toLowerCase())
+                          const filteredUnits = detailProduct.units.filter(
+                            (u) =>
+                              (!unitStatusFilter || u.status === unitStatusFilter) &&
+                              u.serialNumber.toLowerCase().includes(unitSearchQuery.trim().toLowerCase())
                           );
+                          const statusLabel = unitStatusFilter ? `${unitStatusFilter.toLowerCase()} ` : "";
                           return filteredUnits.length === 0 ? (
-                            <p className="text-slate-400">No serial unit matching "{unitSearchQuery}" was found.</p>
+                            <p className="text-slate-400">
+                              {unitSearchQuery.trim()
+                                ? `No ${statusLabel}serial unit matching "${unitSearchQuery}" was found.`
+                                : `No ${statusLabel}serial units.`}
+                            </p>
                           ) : (
                             <div className="max-h-96 overflow-y-auto overflow-x-auto">
                               <table className="w-full text-left text-[11px]">
