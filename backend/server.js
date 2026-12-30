@@ -154,7 +154,10 @@ const ensureAllRoutesAndPermissions = async () => {
       { name: "Incoming Courier", path: "/couriers/incoming", module: "Courier" },
       { name: "Courier Companies", path: "/couriers-companies", module: "Courier" },
       { name: "Customers", path: "/customers" },
-      { name: "Sells", path: "/sells" },
+      { name: "Sells", path: "/sells", module: "Sells" },
+      // Not a page: returning / exchanging products already sent out (canUpdate). Admin-only by
+      // default, like Personal below — see helper/permissionScope.js#canReturnExchange.
+      { name: "Return / Exchange", path: "/sells/return-exchange", module: "Sells" },
       { name: "Products", path: "/products" },
       { name: "Software", path: "/software" },
       { name: "Users", path: "/users" },

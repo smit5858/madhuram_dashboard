@@ -11,6 +11,8 @@ const sequelize = require("../config/db");
 //   CANCEL_RESTOCK  sale cancelled, unit back to AVAILABLE
 //   CANCEL_WRITEOFF sale cancelled without restock, unit written off
 //   DELIVERY_FAILED courier came back undelivered after Out for Delivery, unit SOLD -> RESERVED
+//   RETURN_RECEIVED product removed/swapped after dispatch came back, unit back to AVAILABLE
+//   RETURN_DAMAGED  same, but the unit came back damaged and was written off
 const SERIAL_HISTORY_ACTIONS = [
   "AUTO_PICK",
   "CONFIRM",
@@ -22,6 +24,8 @@ const SERIAL_HISTORY_ACTIONS = [
   "CANCEL_WRITEOFF",
   // Appended last: existing rows keep their values through the startup sync({alter:true}).
   "DELIVERY_FAILED",
+  "RETURN_RECEIVED",
+  "RETURN_DAMAGED",
 ];
 
 const SerialHistory = sequelize.define(

@@ -5,7 +5,7 @@ const orderService = require("../services/order.service");
 const inventoryService = require("../services/inventory.service");
 const { generateSalesExcel, generateSalesPdf } = require("../services/salesExport.service");
 const { generateSaleInvoicePdf } = require("../services/saleInvoice.service");
-const { canViewAllRecords } = require("../helper/permissionScope");
+const { canViewAllRecords, canReturnExchange } = require("../helper/permissionScope");
 const { syncIncomeForSaleUpdate } = require("../services/incomeSync.service");
 const { recalculateDay } = require("../services/dailyBalance.service");
 const customerLedgerService = require("../services/customerLedger.service");
@@ -376,8 +376,8 @@ exports.getSaleById = async (req, res) => {
     }
 
     const [data] = await attachCourierEntryFlags(await attachLedgerBalances([sale]));
-    // Per-item: dispatched lines can't change quantity or be cancelled (orderService.isLineDispatched)
-    // — lets the Edit form lock them instead of failing on save.
+    // Per-item: a dispatched line's quantity is fixed, and removing or swapping it means the product
+    // has to come back (orderService.closeDispatchedLine) — lets the Edit form lock and warn.
     for (const item of data.items || []) {
       item.isDispatched = orderService.isLineDispatched(item, item.Product, item.Couriers);
     }
@@ -672,6 +672,7 @@ exports.swapSaleItem = async (req, res) => {
       sellingPrice,
       notes,
       userId: req.user.id,
+      canReturnExchange: await canReturnExchange(req.user),
     });
     return res.status(200).json({ success: true, message: "Product swapped", data: item });
   } catch (err) {
@@ -907,8 +908,70 @@ exports.cancelOrderItem = async (req, res) => {
     const owned = await findOwnedSale(req, res, "Forbidden: You do not have permission to update this sale");
     if (!owned) return;
 
-    const item = await orderService.cancelOrderItem({ saleId: owned.id, saleItemId: itemId, reason, defective: !!defective, userId: user.id });
+    const item = await orderService.cancelOrderItem({
+      saleId: owned.id,
+      saleItemId: itemId,
+      reason,
+      defective: !!defective,
+      userId: user.id,
+      canReturnExchange: await canReturnExchange(user),
+    });
     return res.status(200).json({ success: true, message: "Product removed from the sale", data: item });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
+// POST /sells/:id/return-exchange — products already sent out come back, new ones may go out instead.
+// Body: { returns: [{ saleItemId, quantity, serialUnitIds? }], newItems?: [{ productId, quantity, sellingPrice, notes? }],
+//         settlement?: { direction: "REFUND" | "COLLECT", payments: [{ method, amount, bankAccountId?, transactionRef? }] } }
+exports.returnExchange = async (req, res) => {
+  try {
+    const owned = await findOwnedSale(req, res, "Forbidden: You do not have permission to update this sale");
+    if (!owned) return;
+    const { returns, newItems, settlement } = req.body || {};
+    const data = await orderService.returnExchange({ saleId: owned.id, returns, newItems, settlement, userId: req.user.id });
+    const message =
+      data.newItemIds.length > 0
+        ? "Exchange created. The new products have their own courier entry."
+        : "Return created. Mark it as received when the product is back.";
+    return res.status(200).json({ success: true, message, data });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
+// ---- Returns of products removed/swapped after dispatch ----------------------------------------
+// Shared by the Sales and Courier teams, same access rule as serial review (loadSaleForSerials).
+
+// GET /sells/:id/pending-returns
+exports.getPendingReturns = async (req, res) => {
+  try {
+    const sale = await loadSaleForSerials(req, { write: false });
+    return res.status(200).json({ success: true, data: await orderService.getPendingReturns(sale.id) });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
+// POST /sells/:id/items/:itemId/receive-return — { quantity } or { serialUnitIds }, damaged?
+exports.receiveReturnedItem = async (req, res) => {
+  try {
+    const sale = await loadSaleForSerials(req, { write: true });
+    const { quantity, serialUnitIds, damaged } = req.body || {};
+    const data = await orderService.receiveReturnedItem({
+      saleId: sale.id,
+      saleItemId: Number(req.params.itemId),
+      quantity,
+      serialUnitIds,
+      damaged: damaged === true,
+      userId: req.user.id,
+    });
+    return res.status(200).json({
+      success: true,
+      message: damaged === true ? "Received as damaged. Not added to stock." : "Received. Stock updated.",
+      data,
+    });
   } catch (err) {
     return errorResponse(res, err);
   }

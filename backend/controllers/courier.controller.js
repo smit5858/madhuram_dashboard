@@ -4,12 +4,25 @@ const dayjs = require("dayjs");
 const sequelize = require("../config/db");
 const { notify } = require("../services/notification.service");
 const inventoryService = require("../services/inventory.service");
+const { separateEntryKey } = require("../helper/courierEntry");
 const { generateCourierExcel, generateCourierPdf } = require("../services/courierExport.service");
 const { canViewAllRecords } = require("../helper/permissionScope");
 const { hasDirectionPermission, requireCourierRecordAccess } = require("../helper/courierDirectionAuth");
 const { recalculateDay } = require("../services/dailyBalance.service");
 const { recalculateCourierChargeForDates } = require("../services/courierCharge.service");
 const { createIncomeForCourier, syncIncomeForCourierUpdate, removeIncomeForCourier } = require("../services/incomeSync.service");
+
+// Rows whose product was removed/swapped after dispatch (orderService.closeDispatchedLine): kept as
+// history, they never go back to an earlier status, and their goods come back through
+// "Mark as received", not "Delivery failed". Returns the Set of those saleItemIds.
+const removedLineIds = async (rows, transaction) => {
+  const ids = rows.map((c) => c.saleItemId).filter(Boolean);
+  if (ids.length === 0) return new Set();
+  const removed = await SaleItem.findAll({ where: { id: ids, fulfillmentStatus: "CANCELLED" }, attributes: ["id"], transaction });
+  return new Set(removed.map((i) => i.id));
+};
+// Only the rows of one courier entry — see helper/courierEntry.js.
+const rowsOfEntry = (rows, entryKey) => rows.filter((c) => separateEntryKey(c.shipmentGroupId) === (entryKey || null));
 
 const COURIER_STATUSES = ["PENDING", "WAITING_FOR_STOCK", "IN_PROGRESS", "OUT_FOR_DELIVERY", "DONE"];
 const STATUS_RANK = { PENDING: 0, WAITING_FOR_STOCK: 1, IN_PROGRESS: 2, OUT_FOR_DELIVERY: 3, DONE: 4 };
@@ -47,6 +60,8 @@ const stampResendEntryDate = async (courier, { transaction }) => {
   return true;
 };
 
+const REMOVED_LINE_MESSAGE =
+  "This product was removed from the sale after dispatch. When it's back in the office, use Mark as received.";
 const UNDISPATCHED_DELETE_MESSAGE =
   "This courier entry still has stock waiting to go out. Cancel the sale (or the item) instead of deleting the courier entry.";
 // Non-catalog lines ("Other" / Quick Add) never reserve stock (see
@@ -158,7 +173,7 @@ const attachSerialAssignment = async (couriers) => {
 // (allocated/fulfilled/backordered) and derive shipment/product status without a second call.
 const SALE_ITEM_INCLUDE = {
   model: SaleItem,
-  attributes: ["id", "quantity", "allocatedQuantity", "fulfilledQuantity", "backorderedQuantity", "fulfillmentStatus"],
+  attributes: ["id", "quantity", "allocatedQuantity", "fulfilledQuantity", "backorderedQuantity", "fulfillmentStatus", "returnPendingQuantity"],
 };
 const SALE_INCLUDE = { model: Sale, attributes: ["id", "invoiceNumber", "customerName", "needsSerialReview"] };
 
@@ -560,10 +575,13 @@ exports.getCourierSerials = async (req, res) => {
     if (!(await requireCourierRecordAccess(req, res, courier, "read"))) return;
 
     const rows = courier.saleId
-      ? await Courier.findAll({
-          where: { saleId: courier.saleId, status: { [Op.ne]: "CANCELLED" } },
-          order: [["id", "ASC"]],
-        })
+      ? rowsOfEntry(
+          await Courier.findAll({
+            where: { saleId: courier.saleId, status: { [Op.ne]: "CANCELLED" } },
+            order: [["id", "ASC"]],
+          }),
+          separateEntryKey(courier.shipmentGroupId)
+        )
       : [courier];
     const lineRows = rows.filter((c) => c.saleItemId);
     const saleItemIds = [...new Set(lineRows.map((c) => c.saleItemId))];
@@ -599,8 +617,10 @@ exports.getCourierSerials = async (req, res) => {
       .map((c) => {
         const item = itemsById.get(c.saleItemId);
         if (!item) return null;
-        // Quick Add / Other products are never serial-tracked.
-        const isSerialized = item.Product?.productType === "SERIALIZED" && item.Product?.isMasterProduct !== false;
+        // Quick Add / Other products are never serial-tracked, and a line removed after dispatch
+        // has no serials left to pick.
+        const isSerialized =
+          item.Product?.productType === "SERIALIZED" && item.Product?.isMasterProduct !== false && item.fulfillmentStatus !== "CANCELLED";
         const heldForItem = held.filter((u) => u.saleItemId === item.id && u.productId === item.productId);
         const reserved = heldForItem.filter((u) => u.status === "RESERVED");
         const heldUnits = reserved.length > 0 ? reserved : heldForItem.filter((u) => u.status === "SOLD");
@@ -642,6 +662,8 @@ exports.getCourierSerials = async (req, res) => {
           available: isSerialized ? availableForItem : [],
           saleId: item.saleId,
           serialShortfall: isSerialized ? item.serialShortfall || 0 : 0,
+          isRemoved: item.fulfillmentStatus === "CANCELLED",
+          returnPendingQuantity: item.returnPendingQuantity,
         };
       })
       .filter(Boolean);
@@ -851,6 +873,10 @@ exports.updateCourier = async (req, res) => {
         await t.rollback();
         return res.status(400).json({ success: false, message: "Cannot move a courier status backward" });
       }
+      if (STATUS_RANK[status] < STATUS_RANK[previousStatus] && (await removedLineIds([courier], t)).size > 0) {
+        await t.rollback();
+        return res.status(409).json({ success: false, message: REMOVED_LINE_MESSAGE });
+      }
       if (movesBackBeforeDispatch(previousStatus, status) && confirmNoStockRestore !== true) {
         await t.rollback();
         return res.status(409).json({ success: false, code: "CONFIRM_NO_STOCK_RESTORE", message: NO_STOCK_RESTORE_MESSAGE });
@@ -871,7 +897,7 @@ exports.updateCourier = async (req, res) => {
     // nothing (see inventoryService.reassignSerials). An empty array leaves it "Not Selected".
     if (Array.isArray(serialNumbers) && courier.saleItemId) {
       const saleItem = await SaleItem.findByPk(courier.saleItemId, { transaction: t, lock: true });
-      if (saleItem) {
+      if (saleItem && saleItem.fulfillmentStatus !== "CANCELLED") {
         await inventoryService.reassignSerials(
           { saleItemId: saleItem.id, productId: saleItem.productId, serialNumbers, userId: user.id },
           { transaction: t }
@@ -951,7 +977,8 @@ exports.updateCourierBySale = async (req, res) => {
   try {
     const { saleId } = req.params;
     const user = req.user;
-    const { status, confirmNoStockRestore } = req.body || {};
+    // entryKey: set for a separately sent product's own entry, omitted for the original parcel.
+    const { status, confirmNoStockRestore, entryKey } = req.body || {};
 
     if (status !== undefined && !COURIER_STATUSES.includes(status)) {
       await t.rollback();
@@ -966,7 +993,10 @@ exports.updateCourierBySale = async (req, res) => {
 
     // Cancelled rows (removed sale lines) are left alone — a sale-wide status change used to set
     // them back to the new status, bringing a removed product back into the shipment.
-    const groupRows = await Courier.findAll({ where: { saleId, status: { [Op.ne]: "CANCELLED" } }, transaction: t, lock: true });
+    const groupRows = rowsOfEntry(
+      await Courier.findAll({ where: { saleId, status: { [Op.ne]: "CANCELLED" } }, order: [["id", "ASC"]], transaction: t, lock: true }),
+      entryKey
+    );
     if (groupRows.length === 0) {
       await t.rollback();
       return res.status(404).json({ success: false, message: "No courier records found for this sale" });
@@ -982,7 +1012,9 @@ exports.updateCourierBySale = async (req, res) => {
       return res.status(403).json({ success: false, message: "Insufficient permissions" });
     }
 
-    const previousStatus = groupRows[0].status;
+    // The shipment's current status comes from a product still on the sale, not from a removed one.
+    const removedIds = await removedLineIds(groupRows, t);
+    const previousStatus = (groupRows.find((c) => !removedIds.has(c.saleItemId)) || groupRows[0]).status;
     if (status !== undefined && status !== previousStatus) {
       if (previousStatus === "WAITING_FOR_STOCK") {
         await t.rollback();
@@ -1008,6 +1040,8 @@ exports.updateCourierBySale = async (req, res) => {
     // behind and named in the response, so the status change is never silently partial.
     const skippedWaiting = [];
     for (const courier of groupRows) {
+      // A removed product's row only ever moves forward (its parcel arriving), never back.
+      if (status !== undefined && removedIds.has(courier.saleItemId) && STATUS_RANK[status] < STATUS_RANK[courier.status]) continue;
       if (status !== undefined && status !== courier.status && courier.status === "WAITING_FOR_STOCK") {
         skippedWaiting.push(courier.productName || `item #${courier.saleItemId}`);
       }
@@ -1106,11 +1140,20 @@ exports.markDeliveryFailed = async (req, res) => {
       return res.status(403).json({ success: false, message: "Insufficient permissions" });
     }
 
-    const rows = courier.saleId
-      ? await Courier.findAll({ where: { saleId: courier.saleId, status: "OUT_FOR_DELIVERY" }, order: [["id", "ASC"]], transaction: t, lock: true })
+    const outRows = courier.saleId
+      ? rowsOfEntry(
+          await Courier.findAll({ where: { saleId: courier.saleId, status: "OUT_FOR_DELIVERY" }, order: [["id", "ASC"]], transaction: t, lock: true }),
+          separateEntryKey(courier.shipmentGroupId)
+        )
       : courier.status === "OUT_FOR_DELIVERY"
         ? [courier]
         : [];
+    const removedIds = await removedLineIds(outRows, t);
+    const rows = outRows.filter((c) => !removedIds.has(c.saleItemId));
+    if (rows.length === 0 && outRows.length > 0) {
+      await t.rollback();
+      return res.status(409).json({ success: false, message: REMOVED_LINE_MESSAGE });
+    }
     if (rows.length === 0) {
       await t.rollback();
       return res.status(400).json({ success: false, message: "Only a shipment that is Out for Delivery can be marked as delivery failed" });
@@ -1175,7 +1218,7 @@ exports.deleteCourierBySale = async (req, res) => {
     const { saleId } = req.params;
     const user = req.user;
 
-    const groupRows = await Courier.findAll({ where: { saleId }, transaction: t, lock: true });
+    const groupRows = rowsOfEntry(await Courier.findAll({ where: { saleId }, transaction: t, lock: true }), req.query.entryKey);
     if (groupRows.length === 0) {
       await t.rollback();
       return res.status(404).json({ success: false, message: "No courier records found for this sale" });
@@ -1197,7 +1240,7 @@ exports.deleteCourierBySale = async (req, res) => {
     }
 
     const entryDates = groupRows.map((c) => c.entryDate);
-    await Courier.destroy({ where: { saleId }, transaction: t, force: true });
+    await Courier.destroy({ where: { id: groupRows.map((c) => c.id) }, transaction: t, force: true });
     await closeNonInventoryLines(groupRows.map((c) => c.saleItemId), { userId: user.id, transaction: t });
     await recalculateCourierChargeForDates(entryDates, { transaction: t });
 
@@ -1308,9 +1351,9 @@ exports.updateShipmentType = async (req, res) => {
       attributes: ["shipmentGroupId"],
       transaction: t,
     });
-    const basePrefix = `SALE-${courier.saleId}`;
+    const basePrefix = separateEntryKey(courier.shipmentGroupId) || `SALE-${courier.saleId}`;
     const usedSuffixes = new Set(
-      existingGroups.map((c) => c.shipmentGroupId).filter(Boolean).map((g) => g.slice(basePrefix.length))
+      existingGroups.map((c) => c.shipmentGroupId).filter((g) => g && g.startsWith(basePrefix)).map((g) => g.slice(basePrefix.length))
     );
     const nextSuffix = () => {
       for (let i = 0; i < 26; i++) {

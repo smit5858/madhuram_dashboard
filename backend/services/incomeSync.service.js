@@ -1,6 +1,6 @@
 const { Op } = require("sequelize");
 const dayjs = require("dayjs");
-const { AccountEntry, SaleItem, Product, SerialUnit } = require("../models");
+const { AccountEntry, SaleItem, Product, SerialUnit, Payment } = require("../models");
 const { getTodayIST } = require("../helper/businessDate");
 
 /**
@@ -32,6 +32,66 @@ const buildSaleProductSummary = async (saleId, { transaction } = {}) => {
 };
 
 /**
+ * What the sale's own Income entry stands for: everything collected on the sale except payments that
+ * have their own Income / Expense entry (Payment.separateEntry — a refund there is negative, so it
+ * adds back what it took off collectedAmount).
+ */
+const getSaleIncomeAmount = async (sale, { transaction }) => {
+  const separate = parseFloat(await Payment.sum("amount", { where: { saleId: sale.id, separateEntry: true }, transaction })) || 0;
+  return Math.max(0, Math.round(((parseFloat(sale.collectedAmount) || 0) - separate) * 100) / 100);
+};
+
+const SALE_PAYMENT_REFERENCE = "salePayment";
+
+/**
+ * The own Income (extra collected) or Expense (money given back) entry of a Return / Exchange payment,
+ * with its method and bank. PENDING until an Admin approves it, like every auto-created entry.
+ */
+const createEntryForSalePayment = async (sale, payment, { description, productName, userId, transaction }) => {
+  const amount = parseFloat(payment.amount);
+  return AccountEntry.create(
+    {
+      entryType: amount > 0 ? "INCOME" : "EXPENSE",
+      category: "Return / Exchange",
+      customerId: sale.customerId || null,
+      customerName: sale.customerName,
+      customerPhone: sale.customerNumber || null,
+      productName: productName || null,
+      amount: Math.abs(amount),
+      entryDate: getTodayIST(),
+      paymentMethod: payment.method,
+      bankAccountId: payment.bankAccountId || null,
+      description,
+      referenceType: SALE_PAYMENT_REFERENCE,
+      referenceId: payment.id,
+      status: "PENDING",
+      createdBy: userId,
+    },
+    { transaction }
+  );
+};
+
+/** Follows an edit of the payment. Returns the entry's date to recalculate, or null if none is linked. */
+const syncEntryForSalePayment = async (payment, { transaction }) => {
+  const entry = await AccountEntry.unscoped().findOne({ where: { referenceType: SALE_PAYMENT_REFERENCE, referenceId: payment.id }, transaction });
+  if (!entry) return null;
+  entry.amount = Math.abs(parseFloat(payment.amount) || 0);
+  entry.paymentMethod = payment.method;
+  entry.bankAccountId = payment.bankAccountId || null;
+  await entry.save({ transaction });
+  return entry.entryDate;
+};
+
+/** Removes the entries of the given payments. Returns their dates to recalculate. */
+const removeEntriesForSalePayments = async (paymentIds, { transaction }) => {
+  if (paymentIds.length === 0) return [];
+  const where = { referenceType: SALE_PAYMENT_REFERENCE, referenceId: { [Op.in]: paymentIds } };
+  const entries = await AccountEntry.unscoped().findAll({ where, attributes: ["id", "entryDate"], transaction });
+  await AccountEntry.unscoped().destroy({ where, transaction });
+  return entries.map((e) => e.entryDate);
+};
+
+/**
  * Creates the Income entry for a brand-new Sale. Called once, inside the SAME transaction as
  * the Sale's own creation (see order.service.js#createOrder) so Sale + Income are one atomic
  * write — if Income creation fails, the whole order rolls back too.
@@ -57,7 +117,7 @@ const createIncomeForSale = async (sale, { transaction, userId }) => {
       serialNumber,
       // Income = cash actually received, not the full order value — a partially-paid order's
       // Income row starts at whatever was collected up front (0 for one with nothing collected yet).
-      amount: parseFloat(sale.collectedAmount) || 0,
+      amount: await getSaleIncomeAmount(sale, { transaction }),
       entryDate,
       paymentMethod: sale.paymentMethod || null,
       referenceType: "sale",
@@ -103,7 +163,7 @@ const syncIncomeForSaleUpdate = async (sale, { transaction, refreshProducts = fa
     existing.customerId = sale.customerId || null;
     existing.customerName = sale.customerName;
     existing.customerPhone = sale.customerNumber || null;
-    existing.amount = parseFloat(sale.collectedAmount) || 0;
+    existing.amount = await getSaleIncomeAmount(sale, { transaction });
     existing.paymentMethod = sale.paymentMethod || null;
     if (refreshProducts) {
       const { productName, serialNumber } = await buildSaleProductSummary(sale.id, { transaction });
@@ -320,6 +380,10 @@ const removeIncomeForCourier = async (courierId, { transaction }) => {
 };
 
 module.exports = {
+  SALE_PAYMENT_REFERENCE,
+  createEntryForSalePayment,
+  syncEntryForSalePayment,
+  removeEntriesForSalePayments,
   buildSaleProductSummary,
   createIncomeForSale,
   syncIncomeForSaleUpdate,

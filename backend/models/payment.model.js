@@ -46,6 +46,14 @@ const Payment = sequelize.define(
       type: DataTypes.TEXT,
       allowNull: true,
     },
+    // Money settled at a Return / Exchange (order.service.js#returnExchange): positive = extra collected,
+    // negative = given back. It has its OWN Income / Expense entry (referenceType "salePayment"), so
+    // it is left out of the sale's Income entry — see incomeSync.service.js#getSaleIncomeAmount.
+    separateEntry: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
     createdBy: {
       type: DataTypes.INTEGER,
       allowNull: true,

@@ -44,7 +44,9 @@ const runSeeder = async () => {
     const couriersRoute = await Route.create({ name: "Couriers", path: "/couriers" });
     const customersRoute = await Route.create({ name: "Customers", path: "/customers" });
     const usersRoute = await Route.create({ name: "Users", path: "/users" });
-    const salesRoute = await Route.create({ name: "Sells", path: "/sells" });
+    const salesRoute = await Route.create({ name: "Sells", path: "/sells", module: "Sells" });
+    // Admin-only by default (no UserPermission rows): canUpdate = return / exchange sent-out products.
+    await Route.create({ name: "Return / Exchange", path: "/sells/return-exchange", module: "Sells" });
     const productsRoute = await Route.create({ name: "Products", path: "/products" });
     const accountRoute = await Route.create({ name: "Account", path: "/account" });
     const accountIncomeRoute = await Route.create({ name: "Account Income", path: "/account/income", module: "Account" });
@@ -55,7 +57,7 @@ const runSeeder = async () => {
     // Admin-only by default (no UserPermission rows): view = canRead, move = canUpdate,
     // export = canRead + Personal unlocked.
     const accountPersonalRoute = await Route.create({ name: "Personal", path: "/account/personal", module: "Account" });
-    console.log("✔ Routes created: Dashboard, Couriers, Customers, Products, Users, Sells, Account, Account/Income, Account/Expense, Account/Debited, Account/Bank Accounts, Account/Bank Statement, Account/Personal");
+    console.log("✔ Routes created: Dashboard, Couriers, Customers, Products, Users, Sells, Sells/Return Exchange, Account, Account/Income, Account/Expense, Account/Debited, Account/Bank Accounts, Account/Bank Statement, Account/Personal");
 
     // Access is granted per-user only (Settings → Route Setting), not per-role — Admin always
     // has full access via the hard-coded bypass in authorize.js, so there is nothing to seed

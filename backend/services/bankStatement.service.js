@@ -14,6 +14,8 @@ const { BUSINESS_ENTRY_SQL, PERSONAL_ENTRY_SQL } = require("../helper/personalSc
  *  A. Income rows that carry their own bankAccountId, or aren't Sale/Customer-Ledger synced
  *     (manual entries, courier, ...): one line for the whole amount. Account: that bank if
  *     set, else Cash when paymentMethod = 'Cash', else Unassigned.
+ *     A Return / Exchange payment has its own Income / Expense row (referenceType 'salePayment',
+ *     sale_payments.separateEntry = 1), so it comes through here / F and is left out of B and C.
  *  B. Sale-synced rows: one line per sale_payments row, dated by the IST date of the
  *     payment (helper/businessDate.js#businessDateSql), so a later instalment shows on the day
  *     it was received rather than on the sale date. Account: payment's bank, else Cash for a
@@ -86,7 +88,7 @@ const buildLinesSql = ({ from, to }, { fromOpeningDates = true } = {}) => {
     paymentDateCond = `p.createdAt >= :fromTs AND ${paymentDateCond} AND ${PAYMENT_BUSINESS_DATE} >= :from`;
   }
 
-  const salePaid = "COALESCE((SELECT SUM(p2.amount) FROM sale_payments p2 WHERE p2.saleId = a.referenceId), 0)";
+  const salePaid = "COALESCE((SELECT SUM(p2.amount) FROM sale_payments p2 WHERE p2.saleId = a.referenceId AND p2.separateEntry = 0), 0)";
   const ledgerSplit = "COALESCE((SELECT SUM(l2.amount) FROM ledger_entry_bank_accounts l2 WHERE l2.ledgerEntryId = a.referenceId), 0)";
 
   // Column order must be identical in every branch.
@@ -114,7 +116,7 @@ const buildLinesSql = ({ from, to }, { fromOpeningDates = true } = {}) => {
       a.category, a.productName, p.notes
     FROM sale_payments p
     JOIN account_entries a ON a.referenceType = 'sale' AND a.referenceId = p.saleId
-    WHERE ${APPROVED_INCOME} AND a.bankAccountId IS NULL AND ${paymentDateCond}
+    WHERE ${APPROVED_INCOME} AND a.bankAccountId IS NULL AND p.separateEntry = 0 AND ${paymentDateCond}
 
     UNION ALL
     SELECT 'C', 'INCOME', a.id, a.entryDate, a.createdAt,

@@ -14,10 +14,12 @@ export const QUERY_KEY_GROUPS = {
     "serial-sale-lines",
     "courier-edit-sale-detail",
     "sale-serials",
+    "pending-returns",
     "serial-review-count",
   ],
   courier: [
     "sale-serials",
+    "pending-returns",
     "couriers",
     "courier-charge",
     "courier-companies",

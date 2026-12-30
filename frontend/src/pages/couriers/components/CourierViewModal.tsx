@@ -26,6 +26,8 @@ import { STATUS_LABEL, SHIPMENT_TYPE_LABEL, STATUS_BADGE_CLASS } from "../../../
 import { STOCK_STATUS_LABEL, STOCK_STATUS_BADGE_CLASS } from "../../../shared/constants/productStockStatus";
 import { formatDateTime, formatDisplayDate } from "../../../shared/utils/date";
 import { formatPhoneDisplay } from "../../../shared/utils/phone";
+import PendingReturns from "../../../shared/components/PendingReturns";
+import EntryTypeBadge from "../../../shared/components/EntryTypeBadge";
 import CourierShareButton from "./CourierShareButton";
 
 const Badge = ({ className, children }: { className: string; children: ReactNode }) => (
@@ -122,6 +124,7 @@ const CourierViewModal = ({ courier, onClose }: CourierViewModalProps) => {
    *  serials haven't been picked yet is "Not Selected", not "Not Required". */
   const emptySerialLabel = (saleItemId?: number | null): string => {
     const line = saleItemId ? serialLines.find((l) => l.saleItemId === saleItemId) : undefined;
+    if (line?.isRemoved) return "Removed from sale";
     return line?.isSerialized && line.requiredCount > 0 ? "Not Selected" : "Not Required";
   };
 
@@ -153,6 +156,7 @@ const CourierViewModal = ({ courier, onClose }: CourierViewModalProps) => {
               </h3>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
                 <Badge className={STATUS_BADGE_CLASS[status]}>{STATUS_LABEL[status]}</Badge>
+                <EntryTypeBadge type={courier.entryType} />
               </div>
             </div>
           </div>
@@ -183,6 +187,8 @@ const CourierViewModal = ({ courier, onClose }: CourierViewModalProps) => {
           )}
 
           <div className="flex flex-col gap-4">
+            {courier.saleId && <PendingReturns saleId={courier.saleId} />}
+
             <Section title="Contact & Address">
               <DetailItem icon={Phone} label="Mobile No." value={formatPhoneDisplay(courier.mobileNo || courier.phone)} />
               <DetailItem icon={MapPin} label="City" value={courier.city} />
@@ -308,7 +314,7 @@ const CourierViewModal = ({ courier, onClose }: CourierViewModalProps) => {
                         <tr key={s.id} className={s.id === courier.id ? "bg-blue-50/40" : ""}>
                           <td className="px-3 py-2.5 text-slate-700">
                             {s.productName}
-                            {s.quantity ? ` × ${s.quantity}` : ""}
+                            {s.quantity ? ` × ${s.quantity}` : ""} <EntryTypeBadge type={s.entryType} />
                           </td>
                           <td className="px-3 py-2.5 font-mono text-[10px] text-slate-600">
                             {serials === null ? "—" : serials.length > 0 ? serials.join(", ") : emptySerialLabel(s.saleItemId)}

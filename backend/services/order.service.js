@@ -2,10 +2,20 @@ const { Op } = require("sequelize");
 const dayjs = require("dayjs");
 const sequelize = require("../config/db");
 const { normalizeCustomerType } = require("../helper/customerType");
-const { Sale, SaleItem, Product, Stock, StockMovement, SerialUnit, Customer, Courier, Payment, SaleBankAccount, CustomerLedgerEntry, AccountEntry, SaleCancellationLog } = require("../models");
+const { Sale, SaleItem, Product, Stock, StockMovement, SerialUnit, Customer, Courier, Payment, SaleBankAccount, CustomerLedgerEntry, AccountEntry, SaleCancellationLog, User } = require("../models");
 const inventoryService = require("./inventory.service");
+const { separateShipmentGroupId, separateEntryKey } = require("../helper/courierEntry");
 const { notify } = require("./notification.service");
-const { createIncomeForSale, removeIncomeForSale, removeIncomeForCourier, syncIncomeForSaleUpdate } = require("./incomeSync.service");
+const {
+  createIncomeForSale,
+  removeIncomeForSale,
+  removeIncomeForCourier,
+  syncIncomeForSaleUpdate,
+  SALE_PAYMENT_REFERENCE,
+  createEntryForSalePayment,
+  syncEntryForSalePayment,
+  removeEntriesForSalePayments,
+} = require("./incomeSync.service");
 const { recalculateDay } = require("./dailyBalance.service");
 const { getTodayIST } = require("../helper/businessDate");
 const customerLedgerService = require("./customerLedger.service");
@@ -56,9 +66,9 @@ const shipsViaCourier = (product) => inventoryService.shipsViaCourier(product);
 // A line is dispatched once its courier went Out for Delivery / Done (stock deducted — see
 // inventoryService.dispatchCourierLines). A physical line with no courier at all but units already
 // out is dispatched too (a sale fulfilled before couriers handled dispatch). From then on its
-// quantity can't change and it can't be cancelled — only Return / Exchange.
+// quantity can't change. Removing or swapping it goes through closeDispatchedLine.
 const DISPATCHED_COURIER_STATUSES = ["OUT_FOR_DELIVERY", "DONE"];
-const DISPATCHED_ITEM_MESSAGE = "This item has already been dispatched. Use Return or Exchange.";
+const DISPATCHED_ITEM_MESSAGE = "This item has already been dispatched, so its quantity can't be changed. Remove it or swap it for another product.";
 // Pure check over already-loaded rows; `couriers` are the line's Courier rows (any status).
 const isLineDispatched = (item, product, couriers) => {
   if (!product || !shipsViaCourier(product)) return false;
@@ -66,10 +76,21 @@ const isLineDispatched = (item, product, couriers) => {
   if (active.some((c) => DISPATCHED_COURIER_STATUSES.includes(c.status))) return true;
   return active.length === 0 && (item.fulfilledQuantity || 0) - (item.returnedQuantity || 0) > 0;
 };
-const assertLineNotDispatched = async (item, { transaction }) => {
+const checkLineDispatched = async (item, { transaction }) => {
   const product = await Product.findByPk(item.productId, { transaction });
   const couriers = await Courier.findAll({ where: { saleItemId: item.id }, attributes: ["status"], transaction });
-  if (isLineDispatched(item, product, couriers)) {
+  return isLineDispatched(item, product, couriers);
+};
+// Removing or swapping a dispatched line is a return/exchange, which has its own permission
+// (helper/permissionScope.js#canReturnExchange). Callers must pass it; missing means not allowed.
+const assertCanReturnExchange = (allowed) => {
+  if (allowed) return;
+  const err = new Error("This product was already sent out. You don't have permission to return or exchange it.");
+  err.statusCode = 403;
+  throw err;
+};
+const assertLineNotDispatched = async (item, { transaction }) => {
+  if (await checkLineDispatched(item, { transaction })) {
     const err = new Error(DISPATCHED_ITEM_MESSAGE);
     err.statusCode = 409;
     throw err;
@@ -162,10 +183,12 @@ const normalizePayments = (payments, { allowNegative = false } = {}) => {
 // "Multiple" once more than one distinct method contributed to collectedAmount. The itemized
 // breakdown always lives in the Payment rows themselves — this is only a quick-glance summary for
 // the sales list/export/notifications. Must run inside the same transaction as whatever just
-// created/removed Payment rows for this sale.
+// created/removed Payment rows for this sale. Return / Exchange payments (separateEntry) only count
+// when nothing else was paid.
 const recomputeSalePaymentMethod = async (saleId, { transaction: t }) => {
-  const rows = await Payment.findAll({ where: { saleId }, attributes: ["method"], group: ["method"], transaction: t, raw: true });
-  const methods = rows.map((r) => r.method).filter(Boolean);
+  const rows = await Payment.findAll({ where: { saleId }, attributes: ["method", "separateEntry"], transaction: t, raw: true });
+  const own = rows.filter((r) => !r.separateEntry);
+  const methods = [...new Set((own.length > 0 ? own : rows).map((r) => r.method).filter(Boolean))];
   return methods.length === 0 ? null : methods.length === 1 ? methods[0] : "Multiple";
 };
 
@@ -176,7 +199,8 @@ const recomputeSalePaymentMethod = async (saleId, { transaction: t }) => {
 // correction) — same per-entry pairing createOrder uses for a brand-new sale's initial payment(s).
 // Shared by recordPayments (its own transaction) and updateSale (already inside one). Returns the
 // normalized rows that were actually applied (empty if every row was zero-amount).
-const applyPaymentsToSale = async (sale, payments, { userId, allowNegative = true } = {}, { transaction: t }) => {
+// separateEntry: the caller gives each payment its own Income / Expense entry (returnExchange).
+const applyPaymentsToSale = async (sale, payments, { userId, allowNegative = true, separateEntry = false } = {}, { transaction: t }) => {
   const { rows, total } = normalizePayments(payments, { allowNegative });
   if (rows.length === 0) return rows;
 
@@ -204,10 +228,12 @@ const applyPaymentsToSale = async (sale, payments, { userId, allowNegative = tru
         bankAccountId: row.bankAccountId,
         transactionRef: row.transactionRef,
         notes: row.notes,
+        separateEntry,
         createdBy: userId,
       },
       { transaction: t }
     );
+    row.payment = payment;
     createdPayments.push(payment);
     if (row.bankAccountId && !sale.bankAccountId) sale.bankAccountId = row.bankAccountId;
   }
@@ -276,6 +302,11 @@ const updatePayment = async ({ saleId, paymentId, amount, method, bankAccountId,
       throw err;
     }
 
+    if (payment.separateEntry && parseFloat(payment.amount) < 0) {
+      const err = new Error("Money given back in a return can't be edited. Delete it if it was recorded by mistake.");
+      err.statusCode = 400;
+      throw err;
+    }
     const parsedAmount = amount !== undefined ? parseFloat(amount) : parseFloat(payment.amount);
     if (isNaN(parsedAmount) || parsedAmount <= 0) {
       const err = new Error("Payment amount must be greater than 0");
@@ -301,6 +332,7 @@ const updatePayment = async ({ saleId, paymentId, amount, method, bankAccountId,
     if (transactionRef !== undefined) payment.transactionRef = transactionRef ? String(transactionRef).trim() || null : null;
     if (notes !== undefined) payment.notes = notes ? String(notes).trim() || null : null;
     await payment.save({ transaction: t });
+    const entryDate = payment.separateEntry ? await syncEntryForSalePayment(payment, { transaction: t }) : null;
 
     const totalCollected = parseFloat(await Payment.sum("amount", { where: { saleId: sale.id }, transaction: t })) || 0;
     const orderTotal = computeOrderTotal(sale.sellingAmount, sale.courierCharge);
@@ -332,6 +364,7 @@ const updatePayment = async ({ saleId, paymentId, amount, method, bankAccountId,
     }
 
     await t.commit();
+    if (entryDate) await recalculateDay(entryDate);
     return sale;
   } catch (err) {
     if (!t.finished) await t.rollback();
@@ -365,6 +398,7 @@ const deletePayment = async ({ saleId, paymentId, canViewAll, userId }) => {
       throw err;
     }
 
+    const entryDates = payment.separateEntry ? await removeEntriesForSalePayments([payment.id], { transaction: t }) : [];
     await payment.destroy({ transaction: t });
 
     const totalCollected = parseFloat(await Payment.sum("amount", { where: { saleId: sale.id }, transaction: t })) || 0;
@@ -387,6 +421,7 @@ const deletePayment = async ({ saleId, paymentId, canViewAll, userId }) => {
     }
 
     await t.commit();
+    for (const date of entryDates) await recalculateDay(date);
     return sale;
   } catch (err) {
     if (!t.finished) await t.rollback();
@@ -1142,7 +1177,17 @@ const getCancelPreview = async ({ saleId }) => {
   }
 
   const courierCount = await Courier.count({ where: { saleId: sale.id } });
-  const saleIncome = await AccountEntry.unscoped().findAll({ where: { referenceType: "sale", referenceId: sale.id }, attributes: ["amount"] });
+  const salePayments = await Payment.findAll({ where: { saleId: sale.id, separateEntry: true }, attributes: ["id"] });
+  const saleIncome = await AccountEntry.unscoped().findAll({
+    where: {
+      entryType: "INCOME",
+      [Op.or]: [
+        { referenceType: "sale", referenceId: sale.id },
+        { referenceType: SALE_PAYMENT_REFERENCE, referenceId: { [Op.in]: salePayments.map((p) => p.id) } },
+      ],
+    },
+    attributes: ["amount"],
+  });
   const saleDebit = await CustomerLedgerEntry.findOne({ where: { saleId: sale.id, type: "SALE" }, attributes: ["amount"] });
   const paidAmount = await getNetPaidAmount(sale);
 
@@ -1414,10 +1459,14 @@ const cancelOrder = async ({ saleId, userId, reason, restock, ipAddress }) => {
 
     // ---- Accounts (snapshot first, then remove) -----------------------------------------------
     const courierIds = couriers.map((c) => c.id);
+    const separatePayments = await Payment.findAll({ where: { saleId: sale.id, separateEntry: true }, attributes: ["id"], transaction: t });
+    const separatePaymentIds = separatePayments.map((p) => p.id);
     const incomeEntries = await AccountEntry.unscoped().findAll({
       where: {
         [Op.or]: [
           { referenceType: "sale", referenceId: sale.id },
+          // Return / Exchange money: extra collected (Income) and given back (Expense) go together.
+          { referenceType: SALE_PAYMENT_REFERENCE, referenceId: { [Op.in]: separatePaymentIds } },
           ...(courierIds.length ? [{ referenceType: "courier", referenceId: { [Op.in]: courierIds }, entryType: "INCOME" }] : []),
         ],
       },
@@ -1444,6 +1493,7 @@ const cancelOrder = async ({ saleId, userId, reason, restock, ipAddress }) => {
 
     const saleIncomeDate = await removeIncomeForSale(sale.id, { transaction: t });
     if (saleIncomeDate) removedIncomeDates.add(saleIncomeDate);
+    for (const date of await removeEntriesForSalePayments(separatePaymentIds, { transaction: t })) removedIncomeDates.add(date);
     await customerLedgerService.removeSaleDebit(sale.id, { transaction: t });
 
     // Money already paid is never deleted. The ledger only mirrors a sale's payments when the sale
@@ -1470,7 +1520,7 @@ const cancelOrder = async ({ saleId, userId, reason, restock, ipAddress }) => {
     // ---- Audit log ----------------------------------------------------------------------------
     const accountsSnapshot = {
       removedEntries,
-      removedIncomeTotal: round2(incomeEntries.reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0)),
+      removedIncomeTotal: round2(incomeEntries.filter((e) => e.entryType === "INCOME").reduce((sum, e) => sum + (parseFloat(e.amount) || 0), 0)),
       removedReceivable: round2(saleDebit ? Math.abs(parseFloat(saleDebit.amount) || 0) : 0),
       paidAmount,
       mirroredCredit,
@@ -1531,11 +1581,258 @@ const cancelOrder = async ({ saleId, userId, reason, restock, ipAddress }) => {
 };
 
 
-// Removes one line from a sale before dispatch (the "Remove" button in Sells → Edit): releases its
-// reservation, frees any serials the Courier Worker picked (back to AVAILABLE), cancels its courier
-// row, and takes the line's value off the sale total + customer ledger + Income entry. A dispatched
-// line is refused ("Use Return or Exchange"); so is the sale's last line (cancel the sale instead).
-const cancelOrderItem = async ({ saleId, saleItemId, userId, reason, defective }) => {
+// Takes a dispatched line off its sale (removed, or swapped for another product). The goods are with
+// the courier or the customer, so on-hand stock and serials do NOT change here: the line becomes
+// CANCELLED with returnPendingQuantity units to come back, and receiveReturnedItem puts them into
+// stock once they're physically in the office. Its courier row is kept as history (with a note).
+// The caller adjusts the sale's money. Runs inside the caller's transaction.
+const closeDispatchedLine = async (item, { userId, reason, entryType, exchangeGroupId = null, transaction: t }) => {
+  const product = await Product.findByPk(item.productId, { transaction: t });
+  const out = (item.fulfilledQuantity || 0) - (item.returnedQuantity || 0);
+
+  if (isPhysicalProduct(product) && product.productType === "SERIALIZED") {
+    // Every unit that's out must be known, or the wrong unit could be put back into stock later.
+    const units = await SerialUnit.findAll({ where: { saleItemId: item.id, status: "SOLD" }, transaction: t, lock: true });
+    if (units.length < out || units.some((u) => u.autoPicked)) {
+      const err = new Error(`${product.name}: confirm or fill its serial numbers in the sale's Serial numbers section first, then remove or swap it.`);
+      err.statusCode = 409;
+      throw err;
+    }
+  }
+
+  // Units of the line that never left (partly dispatched line) go straight back.
+  if (item.allocatedQuantity > 0) {
+    await inventoryService.releaseReservation(
+      { productId: item.productId, saleItemId: item.id, quantity: item.allocatedQuantity, userId, reason, clearSerials: true },
+      { transaction: t }
+    );
+  }
+
+  item.allocatedQuantity = 0;
+  item.backorderedQuantity = 0;
+  item.fulfillmentStatus = "CANCELLED";
+  item.returnPendingQuantity = Math.max(0, out);
+  item.removedAt = new Date();
+  item.removedBy = userId || null;
+  item.exchangeGroupId = exchangeGroupId;
+  await item.save({ transaction: t });
+  await inventoryService.refreshSerialReview([item.id], { transaction: t });
+
+  const couriers = await Courier.findAll({ where: { saleItemId: item.id, status: { [Op.ne]: "CANCELLED" } }, transaction: t, lock: true });
+  for (const courier of couriers) {
+    courier.note = [courier.note, `${reason} (${dayjs().format("DD/MM/YYYY")}) — product to come back`].filter(Boolean).join("\n");
+    courier.entryType = entryType;
+    await courier.save({ transaction: t });
+  }
+};
+
+// Part of a dispatched line comes back (2 of 5): moves those units — with their serials and a copy of
+// the line's courier row — onto a line of their own, which is then returned / exchanged like any full
+// line. The rest stays on the original line. Returns the line to take back: `item` itself for the full
+// quantity.
+const splitLineForReturn = async (item, { quantity, serialUnitIds, transaction: t }) => {
+  const fail = (message, statusCode = 400) => {
+    throw Object.assign(new Error(message), { statusCode });
+  };
+  const count = Number(quantity);
+  if (!Number.isInteger(count) || count < 1) fail("Return quantity must be a whole number, at least 1");
+  if (count > item.quantity) fail(`Only ${item.quantity} unit(s) are on this sale`);
+  if (count === item.quantity) return item;
+  const out = (item.fulfilledQuantity || 0) - (item.returnedQuantity || 0);
+  if (count > out) fail(`Only ${out} unit(s) can come back`);
+
+  const product = await Product.findByPk(item.productId, { transaction: t });
+  let units = [];
+  if (isPhysicalProduct(product) && product.productType === "SERIALIZED") {
+    const ids = [...new Set((Array.isArray(serialUnitIds) ? serialUnitIds : []).map(Number).filter(Boolean))];
+    if (ids.length !== count) fail(`Select the ${count} serial number(s) coming back`);
+    units = await SerialUnit.findAll({ where: { id: ids, saleItemId: item.id, status: "SOLD" }, order: [["id", "ASC"]], transaction: t, lock: true });
+    if (units.length !== count) fail("One of the selected serial numbers is no longer out on this sale. Refresh and try again.", 409);
+  }
+
+  const part = await SaleItem.create(
+    {
+      saleId: item.saleId,
+      productId: item.productId,
+      quantity: count,
+      sellingPrice: item.sellingPrice,
+      notes: item.notes,
+      fulfilledQuantity: count,
+      fulfillmentStatus: "FULFILLED",
+    },
+    { transaction: t }
+  );
+  for (const unit of units) {
+    unit.saleItemId = part.id;
+    await unit.save({ transaction: t });
+  }
+  item.quantity -= count;
+  item.fulfilledQuantity -= count;
+  item.fulfillmentStatus = inventoryService.computeItemFulfillmentStatus(item);
+  await item.save({ transaction: t });
+  await inventoryService.refreshSerialReview([item.id], { transaction: t });
+
+  const courier = await Courier.findOne({
+    where: { saleItemId: item.id, status: DISPATCHED_COURIER_STATUSES },
+    order: [["id", "ASC"]],
+    transaction: t,
+    lock: true,
+  });
+  if (courier) {
+    const { id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...row } = courier.get({ plain: true });
+    // The parcel's charge stays on the original row, so it isn't counted twice.
+    await Courier.create({ ...row, saleItemId: part.id, quantity: count, charge: null }, { transaction: t });
+    courier.quantity = item.quantity;
+    await courier.save({ transaction: t });
+  }
+  return part;
+};
+
+// Tells the courier team a dispatched product was taken off a sale (and what to send instead).
+const productList = (products) => products.map((p) => `${p.name} × ${p.quantity}`).join(", ");
+const notifyDispatchedLineChanged = (sale, { returned, sent = [] }) =>
+  notify([
+    {
+      recipientModule: "couriers",
+      type: "NEW_SALE",
+      title: sent.length > 0 ? "Exchange to Send" : "Return Coming Back",
+      message:
+        `Invoice ${sale.invoiceNumber} — ${sale.customerName}\n` +
+        `Coming back: ${productList(returned)}` +
+        (sent.length > 0 ? `\nSend instead: ${productList(sent)}` : ""),
+      referenceType: "sale",
+      referenceId: sale.id,
+      event: "new_sale",
+      payload: { sale: { id: sale.id, invoiceNumber: sale.invoiceNumber, customerName: sale.customerName, city: sale.city } },
+    },
+  ]);
+
+// The lines of a sale removed/swapped after dispatch whose goods haven't been received back yet.
+const getPendingReturns = async (saleId) => {
+  const lines = await SaleItem.findAll({
+    where: { saleId, returnPendingQuantity: { [Op.gt]: 0 } },
+    include: [
+      { model: Product, attributes: ["id", "name", "productType", "isMasterProduct"] },
+      { model: SerialUnit, attributes: ["id", "serialNumber", "status"] },
+    ],
+    order: [["id", "ASC"]],
+  });
+  if (lines.length === 0) return [];
+  const replacements = await SaleItem.findAll({
+    where: { saleId, replacesSaleItemId: lines.map((l) => l.exchangeGroupId || l.id) },
+    include: [{ model: Product, attributes: ["name"] }],
+  });
+  const users = await User.findAll({ where: { id: lines.map((l) => l.removedBy).filter(Boolean) }, attributes: ["id", "name"], paranoid: false });
+  return lines.map((line) => {
+    const sent = replacements.filter((r) => r.replacesSaleItemId === (line.exchangeGroupId || line.id));
+    return {
+      saleItemId: line.id,
+      productName: line.Product?.name || `Product #${line.productId}`,
+      pendingQuantity: line.returnPendingQuantity,
+      isSerialized: isPhysicalProduct(line.Product) && line.Product.productType === "SERIALIZED",
+      serialUnits: (line.SerialUnits || []).filter((u) => u.status === "SOLD").map((u) => ({ id: u.id, serialNumber: u.serialNumber })),
+      removedAt: line.removedAt,
+      removedBy: users.find((u) => u.id === line.removedBy)?.name || null,
+      replacedBy: sent.map((r) => ({ productName: r.Product?.name || null, quantity: r.quantity })),
+    };
+  });
+};
+
+// "Mark as received": units of a removed/swapped line are physically back in the office. Good units
+// go into stock (serials back to AVAILABLE); damaged ones are written off. Can be done in parts;
+// once nothing is pending, the line's courier row — if still Out for Delivery — is closed as Done.
+// SERIALIZED lines name the exact units that came back (serialUnitIds); others give a quantity.
+const receiveReturnedItem = async ({ saleId, saleItemId, quantity, serialUnitIds, damaged, userId }) => {
+  const fail = (message, statusCode = 400) => {
+    throw Object.assign(new Error(message), { statusCode });
+  };
+  const t = await sequelize.transaction();
+  try {
+    const item = await SaleItem.findOne({ where: { id: saleItemId, saleId }, transaction: t, lock: true });
+    if (!item) fail("Order item not found", 404);
+    if (item.returnPendingQuantity <= 0) fail("Nothing is waiting to be received for this product", 409);
+    const product = await Product.findByPk(item.productId, { transaction: t });
+    const reason = damaged ? "Received back damaged" : "Received back";
+    let received;
+
+    if (isPhysicalProduct(product) && product.productType === "SERIALIZED") {
+      const ids = [...new Set((Array.isArray(serialUnitIds) ? serialUnitIds : []).map(Number).filter(Boolean))];
+      if (ids.length === 0) fail("Select the serial number(s) that came back");
+      if (ids.length > item.returnPendingQuantity) fail(`Only ${item.returnPendingQuantity} unit(s) are waiting to come back`);
+      const units = await SerialUnit.findAll({
+        where: { id: ids, saleItemId: item.id, status: "SOLD" },
+        order: [["id", "ASC"]],
+        transaction: t,
+        lock: true,
+      });
+      if (units.length !== ids.length) fail("One of the selected serial numbers is no longer out on this sale. Refresh and try again.", 409);
+      for (const unit of units) {
+        unit.returnedAt = new Date();
+        if (damaged) unit.status = "DAMAGED"; // keeps saleItemId for lineage, like every write-off
+        else Object.assign(unit, { status: "AVAILABLE", saleItemId: null, soldAt: null }, inventoryService.CLEAR_PICK_FIELDS);
+        await unit.save({ transaction: t });
+      }
+      received = units.length;
+      await inventoryService.logSerialHistory(
+        units.map((u) => ({
+          serialId: u.id,
+          productId: item.productId,
+          saleId: item.saleId,
+          saleItemId: item.id,
+          action: damaged ? "RETURN_DAMAGED" : "RETURN_RECEIVED",
+          fromSerial: u.serialNumber,
+          userId: userId || null,
+        })),
+        { transaction: t }
+      );
+      await StockMovement.create(
+        {
+          productId: item.productId,
+          type: damaged ? "DAMAGE" : "RETURN",
+          quantity: 0,
+          reservedDelta: 0,
+          referenceType: "saleItem",
+          referenceId: item.id,
+          createdBy: userId,
+          notes: `${reason}: ${units.map((u) => u.serialNumber).join(", ")} (order item #${item.id})`,
+        },
+        { transaction: t }
+      );
+      item.returnedQuantity += received;
+    } else {
+      received = quantity === undefined ? item.returnPendingQuantity : Number(quantity);
+      if (!Number.isInteger(received) || received < 1) fail("quantity must be a positive whole number");
+      if (received > item.returnPendingQuantity) fail(`Only ${item.returnPendingQuantity} unit(s) are waiting to come back`);
+      await applyReturn(
+        { item, quantity: received, userId, reason: `${reason}: ${received} unit(s) (order item #${item.id})`, defective: !!damaged },
+        { transaction: t }
+      );
+    }
+
+    item.returnPendingQuantity -= received;
+    await item.save({ transaction: t });
+
+    if (item.returnPendingQuantity === 0) {
+      await Courier.update(
+        { status: "DONE", pending: false, completedDate: getTodayIST() },
+        { where: { saleItemId: item.id, status: "OUT_FOR_DELIVERY" }, transaction: t }
+      );
+    }
+
+    await t.commit();
+    if (!damaged) await sweepBackordersAfterCommit([item.productId]);
+    return { saleItemId: item.id, received, returnPendingQuantity: item.returnPendingQuantity };
+  } catch (err) {
+    if (!t.finished) await t.rollback();
+    throw err;
+  }
+};
+
+// Removes one line from a sale (the "Remove" button in Sells → Edit). Before dispatch: releases its
+// reservation, frees any serials the Courier Worker picked (back to AVAILABLE) and cancels its courier
+// row. After dispatch: see closeDispatchedLine. Either way the line's value comes off the sale total +
+// customer ledger + Income entry. The sale's last line is refused (cancel the sale instead).
+const cancelOrderItem = async ({ saleId, saleItemId, userId, reason, defective, canReturnExchange = false }) => {
   const t = await sequelize.transaction();
   let incomeEntryDate = null;
   try {
@@ -1560,18 +1857,32 @@ const cancelOrderItem = async ({ saleId, saleItemId, userId, reason, defective }
       await t.rollback();
       return item;
     }
-    // A dispatched line is never cancelled here (that used to run a silent return).
-    await assertLineNotDispatched(item, { transaction: t });
+    const dispatched = await checkLineDispatched(item, { transaction: t });
+    if (dispatched) assertCanReturnExchange(canReturnExchange);
     const otherActiveLines = await SaleItem.count({
       where: { saleId, id: { [Op.ne]: item.id }, fulfillmentStatus: { [Op.ne]: "CANCELLED" } },
       transaction: t,
     });
-    if (otherActiveLines === 0) {
+    // A product already sent out can be returned even when it's the only one: the sale stays, at ₹0
+    // plus its courier charge.
+    if (otherActiveLines === 0 && !dispatched) {
       const err = new Error("This is the sale's only product. Use Cancel Sale instead.");
       err.statusCode = 409;
       throw err;
     }
-    const removedValue = lineValue(item);
+    // Nothing left on the sale: nothing is owed for products, whatever the header discount was.
+    const removedValue = otherActiveLines === 0 ? parseFloat(sale.sellingAmount) || 0 : lineValue(item);
+
+    if (dispatched) {
+      const product = await Product.findByPk(item.productId, { transaction: t });
+      await closeDispatchedLine(item, { userId, reason: "Returned", entryType: "RETURN", transaction: t });
+      await inventoryService.recomputeSaleFulfillmentStatus(saleId, { transaction: t });
+      incomeEntryDate = await applySaleLineValueChange(saleId, -removedValue, { userId, transaction: t });
+      await t.commit();
+      if (incomeEntryDate) await recalculateDay(incomeEntryDate);
+      await notifyDispatchedLineChanged(sale, { returned: [{ name: product.name, quantity: item.returnPendingQuantity }] });
+      return item;
+    }
 
     const toRelease = item.allocatedQuantity;
     if (toRelease > 0) {
@@ -1647,6 +1958,11 @@ const returnItem = async ({ saleItemId, quantity, userId, reason, refundAmount, 
       throw err;
     }
 
+    if (item.removedAt) {
+      const err = new Error("This product was already removed from the sale. Mark it as received instead.");
+      err.statusCode = 409;
+      throw err;
+    }
     const netFulfilled = item.fulfilledQuantity - item.returnedQuantity;
     if (requested > netFulfilled) {
       const err = new Error("Cannot return more than the net fulfilled quantity for this order line");
@@ -1799,10 +2115,16 @@ const addOrderItem = async ({ saleId, productId, quantity, sellingPrice, notes, 
     saleItem.fulfillmentStatus = inventoryService.computeItemFulfillmentStatus(saleItem);
     await saleItem.save({ transaction: t });
 
-    const existingActiveCourier = await Courier.findOne({
+    const activeCouriers = await Courier.findAll({
       where: { saleId: sale.id, status: { [Op.ne]: "CANCELLED" } },
+      order: [["id", "ASC"]],
       transaction: t,
     });
+    const existingActiveCourier = activeCouriers[0] || null;
+    // The parcel this line could travel with: a row of the sale's original entry that hasn't left yet.
+    const openCourier = activeCouriers.find(
+      (c) => !DISPATCHED_COURIER_STATUSES.includes(c.status) && !separateEntryKey(c.shipmentGroupId)
+    );
 
     // Every physical line gets a courier entry — the only way its stock leaves. The one exception is
     // a Lead's placeholder sale before its first save in Sells (no courier entries yet): that save
@@ -1810,7 +2132,11 @@ const addOrderItem = async ({ saleId, productId, quantity, sellingPrice, notes, 
     const isUnsavedLeadSale = !existingActiveCourier && !!sale.leadId;
     let courier = null;
     if (shipsViaCourier(product) && !isUnsavedLeadSale) {
-      const shipmentGroupId = (existingActiveCourier && existingActiveCourier.shipmentGroupId) || `SALE-${sale.id}`;
+      // Everything else already left → this product is its own parcel (helper/courierEntry.js).
+      const shipmentGroupId =
+        existingActiveCourier && !openCourier
+          ? separateShipmentGroupId(sale.id, saleItem.id)
+          : (openCourier && openCourier.shipmentGroupId) || `SALE-${sale.id}`;
       const ready = saleItem.backorderedQuantity === 0;
       courier = await Courier.create(
         {
@@ -1998,12 +2324,251 @@ const updateOrderItem = async ({ saleId, saleItemId, quantity, sellingPrice, not
   }
 };
 
+// Swap after dispatch: A is on its way or delivered, so its line is closed to come back
+// (closeDispatchedLine) and B becomes a NEW line with its own courier entry (addExchangeLine) — the
+// original parcel's row stays as history. Runs inside swapOrderItem's transaction.
+const replaceDispatchedLine = async ({ sale, item, newProduct, quantity, sellingPrice, notes, userId }, { transaction: t }) => {
+  await closeDispatchedLine(item, { userId, reason: `Exchanged for ${newProduct.name}`, entryType: "EXCHANGE_RETURN", exchangeGroupId: item.id, transaction: t });
+  return addExchangeLine({ sale, newProduct, quantity, sellingPrice, notes, userId, replacesSaleItemId: item.id }, { transaction: t });
+};
+
+// A NEW line sent in exchange, with its own courier row outside the original parcel, reserved and
+// picked like any new line. Lines of one exchange pass the same shipmentGroupId to travel together;
+// without one the line starts its own (separateShipmentGroupId).
+const addExchangeLine = async (
+  { sale, newProduct, quantity, sellingPrice, notes, userId, replacesSaleItemId, shipmentGroupId },
+  { transaction: t }
+) => {
+  const newItem = await SaleItem.create(
+    {
+      saleId: sale.id,
+      productId: newProduct.id,
+      quantity,
+      sellingPrice,
+      fulfillmentStatus: "PENDING",
+      notes: notes ? String(notes).trim() : null,
+      replacesSaleItemId,
+    },
+    { transaction: t }
+  );
+  const { allocated, backordered } = await inventoryService.reserveStock(
+    { productId: newProduct.id, saleItemId: newItem.id, quantity, userId },
+    { transaction: t }
+  );
+  newItem.allocatedQuantity = allocated;
+  newItem.backorderedQuantity = backordered;
+  newItem.fulfillmentStatus = inventoryService.computeItemFulfillmentStatus(newItem);
+  await newItem.save({ transaction: t });
+
+  if (shipsViaCourier(newProduct)) {
+    const ready = backordered === 0;
+    await Courier.create(
+      {
+        customerName: sale.customerName,
+        name: sale.customerName,
+        address: sale.fromAddress || null,
+        pincode: sale.pincode || null,
+        city: sale.city || null,
+        mobileNo: sale.customerNumber,
+        phone: sale.customerNumber,
+        productName: newProduct.name,
+        quantity,
+        pending: true,
+        status: ready ? "PENDING" : "WAITING_FOR_STOCK",
+        productStockStatus: ready ? "IN_STOCK" : "OUT_OF_STOCK",
+        courierName: sale.courierName || null,
+        trackId: null,
+        entryDate: dayjs().format("YYYY-MM-DD"),
+        direction: "OUT",
+        userId,
+        saleId: sale.id,
+        saleItemId: newItem.id,
+        shipmentGroupId: shipmentGroupId || separateShipmentGroupId(sale.id, newItem.id),
+        entryType: "EXCHANGE",
+        shipmentType: "SHIP_COMPLETE",
+        note: newItem.notes,
+      },
+      { transaction: t }
+    );
+  } else if (allocated > 0) {
+    await inventoryService.fulfillStock(
+      { productId: newProduct.id, saleItemId: newItem.id, quantity: allocated, userId },
+      { transaction: t }
+    );
+  }
+  return newItem;
+};
+
+// Return / Exchange of products already sent out, in one transaction: any number of lines (or part of
+// their quantity) come back, and any number of new products go out instead — none = return only.
+// returns: [{ saleItemId, quantity, serialUnitIds? }]; newItems: [{ productId, quantity, sellingPrice, notes? }].
+// The new products travel together as one separate courier entry. The sale total / ledger / Income
+// shift once by the difference in value.
+// settlement (optional): the difference changing hands now — { direction: "REFUND" | "COLLECT",
+// payments: [{ method, amount, bankAccountId?, transactionRef? }] }, amounts positive. REFUND = given back
+// to the customer → its own Expense entries; COLLECT = extra received → its own Income entries.
+const returnExchange = async ({ saleId, returns, newItems = [], settlement, userId }) => {
+  const fail = (message, statusCode = 400) => {
+    throw Object.assign(new Error(message), { statusCode });
+  };
+  if (!Array.isArray(returns) || returns.length === 0) fail("Select at least one product coming back");
+  if (!Array.isArray(newItems)) fail("newItems must be a list");
+  const returnIds = returns.map((r) => Number(r?.saleItemId));
+  if (returnIds.some((id) => !Number.isInteger(id)) || new Set(returnIds).size !== returnIds.length) {
+    fail("Each product coming back must be a different line of this sale");
+  }
+  const additions = newItems.map((n) => ({
+    productId: Number(n?.productId),
+    quantity: Number(n?.quantity),
+    sellingPrice: n?.sellingPrice === undefined || n?.sellingPrice === "" || n?.sellingPrice === null ? NaN : Number(n.sellingPrice),
+    notes: n?.notes,
+  }));
+  for (const n of additions) {
+    if (!Number.isInteger(n.productId) || n.productId < 1) fail("Select a product for every new product row");
+    if (!Number.isInteger(n.quantity) || n.quantity < 1) fail("New product quantity must be a whole number, at least 1");
+    if (!Number.isFinite(n.sellingPrice) || n.sellingPrice < 0) fail("Enter a price for every new product");
+  }
+  const isExchange = additions.length > 0;
+  if (settlement && !["REFUND", "COLLECT"].includes(settlement.direction)) fail("Invalid payment direction");
+  const money = settlement ? normalizePayments(settlement.payments) : { rows: [], total: 0 };
+  if (settlement && money.rows.length === 0) fail("Enter the payment amount");
+
+  const t = await sequelize.transaction();
+  try {
+    const sale = await Sale.findByPk(saleId, { transaction: t, lock: true });
+    if (!sale) fail("Sale not found", 404);
+    if (sale.status === "CANCELLED") fail("Cannot change a cancelled sale", 409);
+
+    // Same lock order for everyone: lines by id, then products by id.
+    const lines = [];
+    for (const ret of [...returns].sort((a, b) => a.saleItemId - b.saleItemId)) {
+      const item = await SaleItem.findOne({ where: { id: ret.saleItemId, saleId }, include: [{ model: Product }], transaction: t, lock: { level: t.LOCK.UPDATE, of: SaleItem } });
+      if (!item) fail("Order item not found", 404);
+      const name = item.Product?.name || `Product #${item.productId}`;
+      if (item.fulfillmentStatus === "CANCELLED") fail(`${name} was already removed from this sale. Refresh and try again.`, 409);
+      if (!(await checkLineDispatched(item, { transaction: t }))) fail(`${name} hasn't been sent out yet. Change it in Edit instead.`, 409);
+      lines.push({ name, item: await splitLineForReturn(item, { quantity: ret.quantity, serialUnitIds: ret.serialUnitIds, transaction: t }) });
+    }
+
+    const products = [];
+    for (const n of [...additions].sort((a, b) => a.productId - b.productId)) {
+      const newProduct = await Product.findByPk(n.productId, { transaction: t, lock: true });
+      if (!newProduct) fail(`Product ID ${n.productId} not found`, 404);
+      products.push({ ...n, newProduct });
+    }
+
+    const returnedValue = lines.reduce((sum, { item }) => sum + lineValue(item), 0);
+    const exchangeGroupId = isExchange ? lines[0].item.id : null;
+    const reason = isExchange ? `Exchanged for ${products.map((p) => p.newProduct.name).join(", ")}` : "Returned";
+    for (const { item } of lines) {
+      await closeDispatchedLine(item, { userId, reason, entryType: isExchange ? "EXCHANGE_RETURN" : "RETURN", exchangeGroupId, transaction: t });
+    }
+
+    const added = [];
+    let shipmentGroupId = null;
+    for (const { newProduct, quantity, sellingPrice, notes } of products) {
+      const newItem = await addExchangeLine(
+        { sale, newProduct, quantity, sellingPrice, notes, userId, replacesSaleItemId: exchangeGroupId, shipmentGroupId },
+        { transaction: t }
+      );
+      if (!shipmentGroupId && shipsViaCourier(newProduct)) shipmentGroupId = separateShipmentGroupId(sale.id, newItem.id);
+      added.push(newItem);
+    }
+
+    // Nothing left on the sale: nothing is owed for products, whatever the header discount was.
+    const activeLines = await SaleItem.count({ where: { saleId, fulfillmentStatus: { [Op.ne]: "CANCELLED" } }, transaction: t });
+    const addedValue = products.reduce((sum, p) => sum + p.quantity * p.sellingPrice, 0);
+    const delta = activeLines === 0 ? -(parseFloat(sale.sellingAmount) || 0) : addedValue - returnedValue;
+    await inventoryService.recomputeSaleFulfillmentStatus(saleId, { transaction: t });
+
+    // Positive: the customer still owes this much after the change. Negative: they paid this much extra.
+    const newTotal = computeOrderTotal(Math.max(0, round2((parseFloat(sale.sellingAmount) || 0) + delta)), sale.courierCharge);
+    const due = round2(newTotal - (await getNetPaidAmount(sale, { transaction: t })));
+    const refund = settlement?.direction === "REFUND";
+    if (settlement) {
+      const limit = Math.max(0, refund ? -due : due);
+      if (money.total > limit + 0.005) {
+        fail(
+          refund
+            ? `Only ₹${limit} was paid extra on this sale, so ₹${round2(money.total)} can't be given back`
+            : `Only ₹${limit} is due on this sale, so ₹${round2(money.total)} can't be collected`,
+          409
+        );
+      }
+    }
+    const recordMoney = async () => {
+      await sale.reload({ transaction: t });
+      const rows = await applyPaymentsToSale(
+        sale,
+        money.rows.map((r) => ({
+          ...r,
+          amount: refund ? -r.amount : r.amount,
+          bankAccountId: needsBankSplit(r.method) ? r.bankAccountId : null,
+          notes: `${refund ? "Given back" : "Extra collected"} — ${isExchange ? "exchange" : "return"}`,
+        })),
+        { userId, separateEntry: true },
+        { transaction: t }
+      );
+      await sale.save({ transaction: t });
+      const list = (items) => items.map((i) => `${i.name} x${i.quantity}`).join(", ");
+      const came = list(lines.map(({ name, item }) => ({ name, quantity: item.returnPendingQuantity })));
+      const went = list(products.map((p) => ({ name: p.newProduct.name, quantity: p.quantity })));
+      const entries = [];
+      for (const { payment } of rows) {
+        entries.push(
+          await createEntryForSalePayment(sale, payment, {
+            productName: went ? `${came} → ${went}` : came,
+            description:
+              `${refund ? "Given back to customer" : "Extra collected from customer"} — ${isExchange ? "exchange" : "return"}, invoice ${sale.invoiceNumber || `#${sale.id}`}` +
+              (payment.transactionRef ? `, ref ${payment.transactionRef}` : ""),
+            userId,
+            transaction: t,
+          })
+        );
+      }
+      return entries;
+    };
+
+    // Collected before the total goes up, given back after it goes down: a sale that ends up fully
+    // paid then never looks unpaid in between, which would put it in Debited (syncSaleLedger).
+    let entries = [];
+    if (settlement && !refund) entries = await recordMoney();
+    const incomeEntryDate = await applySaleLineValueChange(saleId, delta, { userId, transaction: t });
+    if (refund) entries = await recordMoney();
+    await t.commit();
+
+    if (incomeEntryDate) await recalculateDay(incomeEntryDate);
+    if (refund) {
+      await notify(
+        entries.map((entry) => ({
+          recipientModule: "admin",
+          type: "EXPENSE_PENDING_APPROVAL",
+          title: "New Expense Pending Approval",
+          message: `₹${Number(entry.amount).toLocaleString("en-IN")} given back to ${sale.customerName} (${isExchange ? "exchange" : "return"}, invoice ${sale.invoiceNumber}), pending your approval.`,
+          referenceType: "accountEntry",
+          referenceId: entry.id,
+          event: "expense_pending_approval",
+          payload: { expenseId: entry.id },
+        }))
+      );
+    }
+    await notifyDispatchedLineChanged(sale, {
+      returned: lines.map(({ name, item }) => ({ name, quantity: item.returnPendingQuantity })),
+      sent: products.filter((p) => shipsViaCourier(p.newProduct)).map((p) => ({ name: p.newProduct.name, quantity: p.quantity })),
+    });
+    return { returnedItemIds: lines.map(({ item }) => item.id), newItemIds: added.map((i) => i.id) };
+  } catch (err) {
+    if (!t.finished) await t.rollback();
+    throw err;
+  }
+};
+
 // Replaces product A with product B on one sale line before dispatch, in one transaction: releases
 // A's reservation and frees any serials picked for it (RELEASE history), reserves B (backordering
 // what isn't in stock), points the line's courier row at B (WAITING_FOR_STOCK when B is short),
 // and shifts the sale total / ledger debit / Income entry by the change in line value. The line
-// keeps its id, so its courier row and history stay attached. Refused once dispatched.
-const swapOrderItem = async ({ saleId, saleItemId, productId, quantity, sellingPrice, notes, userId }) => {
+// keeps its id, so its courier row and history stay attached. After dispatch: replaceDispatchedLine.
+const swapOrderItem = async ({ saleId, saleItemId, productId, quantity, sellingPrice, notes, userId, canReturnExchange = false }) => {
   const t = await sequelize.transaction();
   let incomeEntryDate = null;
   let oldProductId = null;
@@ -2030,10 +2595,11 @@ const swapOrderItem = async ({ saleId, saleItemId, productId, quantity, sellingP
       err.statusCode = 400;
       throw err;
     }
-    await assertLineNotDispatched(item, { transaction: t });
-    // Anything already delivered (e.g. a SOFTWARE line, fulfilled at once) can't be swapped either.
-    if ((item.fulfilledQuantity || 0) > 0) {
-      const err = new Error(DISPATCHED_ITEM_MESSAGE);
+    const dispatched = await checkLineDispatched(item, { transaction: t });
+    if (dispatched) assertCanReturnExchange(canReturnExchange);
+    // A SOFTWARE line is delivered at once and nothing can come back, so it can't be swapped.
+    if (!dispatched && (item.fulfilledQuantity || 0) > 0) {
+      const err = new Error("This item was already delivered. Remove it and add the new product instead.");
       err.statusCode = 409;
       throw err;
     }
@@ -2044,7 +2610,8 @@ const swapOrderItem = async ({ saleId, saleItemId, productId, quantity, sellingP
       err.statusCode = 400;
       throw err;
     }
-    if (newProductId === item.productId) {
+    // After dispatch the same product is fine: a faulty unit exchanged for a good one.
+    if (newProductId === item.productId && !dispatched) {
       const err = new Error("Pick a different product to swap to");
       err.statusCode = 400;
       throw err;
@@ -2064,6 +2631,31 @@ const swapOrderItem = async ({ saleId, saleItemId, productId, quantity, sellingP
     const oldProduct = await Product.findByPk(item.productId, { transaction: t });
     oldProductId = item.productId;
     const oldValue = lineValue(item);
+
+    if (dispatched) {
+      const newItem = await replaceDispatchedLine(
+        {
+          sale,
+          item,
+          newProduct,
+          quantity: newQuantity,
+          sellingPrice: sellingPrice !== undefined ? parseFloat(sellingPrice) || 0 : item.sellingPrice,
+          notes: notes !== undefined ? notes : null,
+          userId,
+        },
+        { transaction: t }
+      );
+      await inventoryService.recomputeSaleFulfillmentStatus(sale.id, { transaction: t });
+      await newItem.reload({ transaction: t });
+      incomeEntryDate = await applySaleLineValueChange(sale.id, lineValue(newItem) - oldValue, { userId, transaction: t });
+      await t.commit();
+      if (incomeEntryDate) await recalculateDay(incomeEntryDate);
+      await notifyDispatchedLineChanged(sale, {
+        returned: [{ name: oldProduct ? oldProduct.name : `Product #${oldProductId}`, quantity: item.returnPendingQuantity }],
+        sent: shipsViaCourier(newProduct) ? [{ name: newProduct.name, quantity: newQuantity }] : [],
+      });
+      return { ...newItem.toJSON(), productName: newProduct.name, productType: newProduct.productType };
+    }
 
     // 1. Release A — reservation and every serial picked for it.
     if (item.allocatedQuantity > 0) {
@@ -2137,7 +2729,10 @@ const swapOrderItem = async ({ saleId, saleItemId, productId, quantity, sellingP
               userId,
               saleId: sale.id,
               saleItemId: item.id,
-              shipmentGroupId: (anyActiveCourier && anyActiveCourier.shipmentGroupId) || `SALE-${sale.id}`,
+              shipmentGroupId:
+                anyActiveCourier && !separateEntryKey(anyActiveCourier.shipmentGroupId) && anyActiveCourier.shipmentGroupId
+                  ? anyActiveCourier.shipmentGroupId
+                  : `SALE-${sale.id}`,
               shipmentType: "SHIP_COMPLETE",
               note: item.notes || null,
             },
@@ -2193,11 +2788,15 @@ const syncSaleCourierCharge = async (saleId, { transaction: t }) => {
   const sale = await Sale.findByPk(saleId, { attributes: ["id", "status", "courierCharge"], transaction: t });
   if (!sale || sale.status === "CANCELLED") return;
 
-  const rows = await Courier.findAll({
+  const allRows = await Courier.findAll({
     where: { saleId, direction: "OUT", status: { [Op.ne]: "CANCELLED" } },
     order: [["id", "ASC"]],
     transaction: t,
   });
+  // A separately sent product (helper/courierEntry.js) has its own charge, entered in the Courier
+  // module — never overwritten here unless it's all the sale has left.
+  const originalRows = allRows.filter((r) => !separateEntryKey(r.shipmentGroupId));
+  const rows = originalRows.length > 0 ? originalRows : allRows;
   if (rows.length === 0) return;
 
   const amount = parseFloat(sale.courierCharge) || 0;
@@ -2298,11 +2897,14 @@ module.exports = {
   cancelOrder,
   getCancelPreview,
   cancelOrderItem,
+  getPendingReturns,
+  receiveReturnedItem,
   returnItem,
   quickAddProduct,
   addOrderItem,
   updateOrderItem,
   swapOrderItem,
+  returnExchange,
   ensureCourierEntriesForSale,
   isLineDispatched,
   syncSaleCourierCharge,

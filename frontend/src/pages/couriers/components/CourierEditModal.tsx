@@ -128,6 +128,8 @@ const CourierEditModal = ({ courier, direction, onClose }: CourierEditModalProps
             saleId: line.saleId ?? courier?.saleId ?? null,
             autoPickedSerials: line.assigned.filter((u) => u.autoPicked).map((u) => u.serialNumber),
             serialShortfall: line.serialShortfall ?? 0,
+            isRemoved: !!line.isRemoved,
+            returnPendingQuantity: line.returnPendingQuantity ?? 0,
         };
     });
 
@@ -587,7 +589,14 @@ const CourierEditModal = ({ courier, direction, onClose }: CourierEditModalProps
                                                     )}
                                                     {/* Quick Add / Other products have no serial tracking. A serial
                                                         typed here in the past is still shown (and kept on save). */}
-                                                    {row.isNonInventory && row.serialNumber ? (
+                                                    {row.isRemoved ? (
+                                                        <p className="mt-2 text-xs text-amber-700">
+                                                            Removed from the sale after dispatch.{" "}
+                                                            {row.returnPendingQuantity > 0
+                                                                ? `Waiting for ${row.returnPendingQuantity} to come back. Open View to mark it as received.`
+                                                                : "Nothing left to come back."}
+                                                        </p>
+                                                    ) : row.isNonInventory && row.serialNumber ? (
                                                         <p className="mt-2 text-xs text-slate-500">Serial Number: {row.serialNumber}</p>
                                                     ) : !row.isSerialized ? (
                                                         <p className="mt-2 text-xs text-slate-400">Serial Number: Not Required</p>

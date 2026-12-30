@@ -23,7 +23,9 @@ import { flattenUniqueById, getNextPageParam } from "../../shared/utils/paginati
 import { DEFAULT_PAGE_SIZE } from "../../shared/constants/pagination";
 import InfiniteScrollFooter, { type InfiniteScrollFooterProps } from "../../shared/components/InfiniteScrollFooter";
 import PageSizeSelect from "../../shared/components/PageSizeSelect";
-import { groupOutgoingCouriers, commonCourierValue, type CourierGroup } from "./utils/groupCouriers";
+import EntryTypeBadge from "../../shared/components/EntryTypeBadge";
+import { ReturnPendingBadge } from "../../shared/components/PendingReturns";
+import { groupOutgoingCouriers, commonCourierValue, isRemovedFromSale, type CourierGroup } from "./utils/groupCouriers";
 import CourierEditModal from "./components/CourierEditModal";
 import CourierViewModal from "./components/CourierViewModal";
 import CourierStatusModal from "./components/CourierStatusModal";
@@ -120,7 +122,7 @@ const ASSIGNMENT_STATUS_OPTIONS: { value: AssignmentStatus; label: string }[] = 
 // Renders one courier table with its own search filter — used to show
 // Pending and Completed couriers as two independently filterable lists. Rows are grouped by
 // saleId (see utils/groupCouriers.ts) so a multi-product sale — which creates one Courier
-// record per line item (order.service.js#createOrder) — renders as a single expandable entry
+// record per line item (order.service.js#createOrder) — renders as a single entry
 // instead of one row per product, even if it was later split across shipment groups.
 const CourierTable = ({
     title,
@@ -189,21 +191,8 @@ const CourierTable = ({
     });
     const courierCompanies = companiesResponse?.data?.data || [];
 
-    // Which multi-item groups are expanded to show their individual product rows.
-    const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
-    const toggleExpanded = (key: string) => {
-        setExpandedKeys((prev) => {
-            const next = new Set(prev);
-            if (next.has(key)) next.delete(key);
-            else next.add(key);
-            return next;
-        });
-    };
-
-    // Renders one Courier record's row — used both for a single-product group (unchanged from
-    // before this grouping was introduced) and for each product row inside an expanded
-    // multi-product group.
-    const renderCourierRow = (courier: CourierData, { srNo, isSubRow }: { srNo?: number; isSubRow?: boolean } = {}) => {
+    // Renders one Courier record's row — a single-product entry.
+    const renderCourierRow = (courier: CourierData, srNo: number) => {
         const isHighlighted = !!courier.saleId && highlightedSaleIds.has(courier.saleId);
         const matchedCompany = courierCompanies.find((c) => c.name === courier.courierName);
         const trackingLink = buildTrackingLink(matchedCompany?.trackingLinkTemplate, courier.trackId);
@@ -213,11 +202,11 @@ const CourierTable = ({
                 className={`transition-colors ${isHighlighted
                     ? "bg-emerald-50 hover:bg-emerald-100/70 border-l-4 border-emerald-500"
                     : isUnreadCourier(courier) ? UNREAD_ROW_CLASS
-                    : isSubRow ? "bg-slate-50/50 hover:bg-slate-100/60" : "hover:bg-slate-50/60"
+                    : "hover:bg-slate-50/60"
                     }`}
             >
                 <td className="px-4 py-3 font-mono text-xs text-slate-400">
-                    {isSubRow ? <span className="pl-3">↳</span> : srNo}
+                    {srNo}
                 </td>
                 <td className="px-4 py-3 font-semibold text-slate-900 whitespace-nowrap">
                     {courier.customerName || courier.name || <span className="text-slate-300">—</span>}
@@ -228,7 +217,9 @@ const CourierTable = ({
                         <td className="px-4 py-3 whitespace-nowrap">
                             {courier.productName || <span className="text-slate-300">—</span>}
                             {courier.quantity ? ` × ${courier.quantity}` : ""}
-                            <SerialAssignmentBadge assignment={courier.serialAssignment} />
+                            <SerialAssignmentBadge assignment={courier.serialAssignment} />{" "}
+                            <EntryTypeBadge type={courier.entryType} />{" "}
+                            <ReturnPendingBadge quantity={courier.SaleItem?.returnPendingQuantity} />
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
                             <StockStatusBadge status={courier.productStockStatus} />
@@ -354,15 +345,14 @@ const CourierTable = ({
         );
     };
 
-    // Renders the single collapsed row standing in for every product in a multi-item shipment
+    // Renders the single row standing in for every product in a multi-item shipment
     // group — the fix for the "one courier entry per product" duplicate-entry bug. Shared
     // fields (customer/mobile/courier company/tracking/etc.) show their common value, or a
     // "Mixed" placeholder when the group's rows genuinely differ (e.g. after a Ship Available
-    // Products split left some items on a different tracking number); expanding the row shows
-    // every underlying product with its own status and actions, unchanged from before.
+    // Products split left some items on a different tracking number). View lists
+    // every product with its own status; the row's actions apply to the whole entry.
     const renderGroupRow = (group: CourierGroup, srNo: number) => {
         const isHighlighted = !!group.saleId && highlightedSaleIds.has(group.saleId);
-        const isExpanded = expandedKeys.has(group.key);
         const first = group.items[0];
         const commonStockStatus = commonCourierValue(group.items, "productStockStatus");
         const commonCourierName = commonCourierValue(group.items, "courierName");
@@ -373,11 +363,9 @@ const CourierTable = ({
         const trackingLink = commonTrackId ? buildTrackingLink(matchedCompany?.trackingLinkTemplate, commonTrackId) : null;
 
         return (
-            <>
                 <tr
                     key={group.key}
-                    onClick={() => toggleExpanded(group.key)}
-                    className={`cursor-pointer transition-colors ${isHighlighted
+                    className={`transition-colors ${isHighlighted
                         ? "bg-emerald-50 hover:bg-emerald-100/70 border-l-4 border-emerald-500"
                         : group.items.some(isUnreadCourier) ? UNREAD_ROW_CLASS
                         : "hover:bg-slate-50/60"
@@ -397,7 +385,13 @@ const CourierTable = ({
                                     {group.items.map((item) => (
                                         <span key={item.id} className="inline-flex items-center rounded-sm px-2 py-0.5 text-[11px] font-medium ">
                                             {item.productName || "—"}{item.quantity ? ` ×${item.quantity}` : ""}
-                                            <SerialAssignmentBadge assignment={item.serialAssignment} />
+                                            {/* Stock Status says "Mixed" — mark which product is short. */}
+                                            {commonStockStatus === undefined && item.productStockStatus === "OUT_OF_STOCK" && (
+                                                <span className="ml-1.5"><StockStatusBadge status={item.productStockStatus} /></span>
+                                            )}
+                                            <SerialAssignmentBadge assignment={item.serialAssignment} />{" "}
+                                            <EntryTypeBadge type={item.entryType} />{" "}
+                                            <ReturnPendingBadge quantity={item.SaleItem?.returnPendingQuantity} />
                                         </span>
                                     ))}
                                 </div>
@@ -417,7 +411,6 @@ const CourierTable = ({
                                             href={trackingLink}
                                             target="_blank"
                                             rel="noopener noreferrer"
-                                            onClick={(e) => e.stopPropagation()}
                                             className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-700 hover:underline"
                                         >
                                             {commonTrackId} <ExternalLink className="h-3 w-3" />
@@ -434,10 +427,10 @@ const CourierTable = ({
                         </>
                     ) : (
                         <td className="px-4 py-3 text-xs text-slate-400" colSpan={14}>
-                            {group.items.length} products — expand to view each
+                            {group.items.length} products
                         </td>
                     )}
-                    <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
+                    <td className="px-4 py-3 text-right">
                         <div className="flex justify-end gap-2">
                             <button
                                 onClick={() => onView(first)}
@@ -483,8 +476,6 @@ const CourierTable = ({
                         </div>
                     </td>
                 </tr>
-                {isExpanded && group.items.map((item) => renderCourierRow(item, { isSubRow: true }))}
-            </>
         );
     };
 
@@ -555,7 +546,7 @@ const CourierTable = ({
                     <tbody className="divide-y divide-slate-100">
                         {groups.map((group, index) =>
                             group.items.length === 1
-                                ? renderCourierRow(group.items[0], { srNo: index + 1 })
+                                ? renderCourierRow(group.items[0], index + 1)
                                 : renderGroupRow(group, index + 1)
                         )}
                     </tbody>
@@ -760,6 +751,8 @@ const Couriers = () => {
     const [statusGroup, setStatusGroup] = useState<CourierGroup | null>(null);
     const [deletingCourier, setDeletingCourier] = useState<CourierData | null>(null);
     const [deletingGroup, setDeletingGroup] = useState<CourierGroup | null>(null);
+    // The group's status is set through a product still on the sale — one removed after dispatch only waits to come back.
+    const statusGroupCourier = statusGroup ? statusGroup.items.find((item) => !isRemovedFromSale(item)) ?? statusGroup.items[0] : null;
 
     const openCreateModal = () => {
         setEditingCourier(null);
@@ -801,7 +794,7 @@ const Couriers = () => {
     // Mutation: Delete whole shipment group — the grouped entry's Delete action (see
     // renderGroupRow). Removes every Courier row created for the group's sale together.
     const deleteGroupMutation = useMutation({
-        mutationFn: (saleId: number) => courierService.deleteCourierBySale(saleId),
+        mutationFn: ({ saleId, entryKey }: { saleId: number; entryKey?: string }) => courierService.deleteCourierBySale(saleId, entryKey),
         onSuccess: (res) => {
             toast.success(res.data?.message || "Courier shipment deleted successfully");
             queryClient.invalidateQueries({ queryKey: ["couriers"] });
@@ -815,7 +808,7 @@ const Couriers = () => {
 
     const handleConfirmDeleteGroup = () => {
         if (deletingGroup?.saleId) {
-            deleteGroupMutation.mutate(deletingGroup.saleId);
+            deleteGroupMutation.mutate({ saleId: deletingGroup.saleId, entryKey: deletingGroup.entryKey ?? undefined });
         }
     };
 
@@ -838,8 +831,8 @@ const Couriers = () => {
     // sale at once via updateCourierBySale, avoiding the per-row "Mixed" status drift a single
     // updateCourier call on just the summary row would cause.
     const groupStatusMutation = useMutation({
-        mutationFn: ({ saleId, status, confirmNoStockRestore }: { saleId: number; status: string; confirmNoStockRestore?: boolean }) =>
-            courierService.updateCourierBySale(saleId, { status: status as CourierData["status"], confirmNoStockRestore }),
+        mutationFn: ({ saleId, status, confirmNoStockRestore, entryKey }: { saleId: number; status: string; confirmNoStockRestore?: boolean; entryKey?: string }) =>
+            courierService.updateCourierBySale(saleId, { status: status as CourierData["status"], confirmNoStockRestore, entryKey }),
         onSuccess: (res) => {
             // Lines still Waiting for Stock don't move with the rest — say which, never silently.
             const skipped = res.data?.skippedWaiting || [];
@@ -1190,26 +1183,26 @@ const Couriers = () => {
                         statusCourier.id && statusMutation.mutate({ id: statusCourier.id, status, confirmNoStockRestore })
                     }
                     isDeliveryFailedSubmitting={deliveryFailedMutation.isPending}
-                    onDeliveryFailed={(reason) =>
+                    onDeliveryFailed={isRemovedFromSale(statusCourier) ? undefined : (reason) =>
                         statusCourier.id && deliveryFailedMutation.mutate({ courierId: statusCourier.id, reason })
                     }
                 />
             )}
 
             {/* Group Status Modal — the Truck action on a multi-product shipment's summary row */}
-            {statusGroup && (
+            {statusGroup && statusGroupCourier && (
                 <CourierStatusModal
-                    courier={statusGroup.items[0]}
+                    courier={statusGroupCourier}
                     productLabel={`${statusGroup.items.length} products`}
                     onClose={() => setStatusGroup(null)}
                     isSubmitting={groupStatusMutation.isPending}
                     onConfirm={(status, confirmNoStockRestore) =>
                         statusGroup.saleId &&
-                        groupStatusMutation.mutate({ saleId: statusGroup.saleId, status, confirmNoStockRestore })
+                        groupStatusMutation.mutate({ saleId: statusGroup.saleId, status, confirmNoStockRestore, entryKey: statusGroup.entryKey ?? undefined })
                     }
                     isDeliveryFailedSubmitting={deliveryFailedMutation.isPending}
-                    onDeliveryFailed={(reason) =>
-                        statusGroup.items[0]?.id && deliveryFailedMutation.mutate({ courierId: statusGroup.items[0].id, reason })
+                    onDeliveryFailed={isRemovedFromSale(statusGroupCourier) ? undefined : (reason) =>
+                        statusGroupCourier.id && deliveryFailedMutation.mutate({ courierId: statusGroupCourier.id, reason })
                     }
                 />
             )}

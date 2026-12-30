@@ -937,7 +937,8 @@ const getSaleSerialLines = async (saleId, { transaction } = {}) => {
     transaction,
   });
   const lines = items.filter(
-    (i) => i.Product && i.Product.productType === "SERIALIZED" && !isNonInventoryProduct(i.Product)
+    // A line removed after dispatch isn't part of the sale any more (its units show under returns).
+    (i) => i.Product && i.Product.productType === "SERIALIZED" && !isNonInventoryProduct(i.Product) && !i.removedAt
   );
   if (lines.length === 0) return [];
 

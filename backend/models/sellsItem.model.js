@@ -41,7 +41,7 @@ const SaleItem = sequelize.define(
     // PARTIALLY_FULFILLED  = some units shipped/delivered, some still allocated/backordered
     // FULFILLED            = all requested units shipped/delivered
     // BACKORDERED          = some/all units awaiting stock, none shipped yet
-    // CANCELLED            = line was cancelled before fulfillment
+    // CANCELLED            = line was removed from the sale (after dispatch: see returnPendingQuantity)
     fulfillmentStatus: {
       type: DataTypes.ENUM("PENDING", "PARTIALLY_FULFILLED", "FULFILLED", "BACKORDERED", "CANCELLED"),
       defaultValue: "PENDING",
@@ -75,6 +75,35 @@ const SaleItem = sequelize.define(
       type: DataTypes.INTEGER,
       allowNull: false,
       defaultValue: 0,
+    },
+    // A line removed or swapped AFTER dispatch (order.service.js#closeDispatchedLine): it's CANCELLED,
+    // and this many units are still with the courier/customer. Stock only changes when they're
+    // received back (order.service.js#receiveReturnedItem), which counts this down to 0.
+    returnPendingQuantity: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      defaultValue: 0,
+    },
+    removedAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+    // Plain column, no foreign key: history must outlive a deleted user.
+    removedBy: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
+    // Set on a line sent in exchange for a dispatched one — the removed line's id. Plain column.
+    // When several lines came back in one exchange: the first of them (see exchangeGroupId).
+    replacesSaleItemId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
+    // Set on every line taken back in one exchange — the id of the first of them, which is what the
+    // lines sent instead carry in replacesSaleItemId. NULL = plain return. Plain column.
+    exchangeGroupId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
     },
     // Free-text line note — primarily used by Quick Add Product items from the Sells form
     // (see Sells.tsx QuickAddProductModal) to record why a one-off item was included.

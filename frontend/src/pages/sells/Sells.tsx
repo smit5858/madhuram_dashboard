@@ -3,7 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { useSelector } from "react-redux";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
-import { Plus, RotateCcw, Trash2, Eye, Edit2, AlertTriangle, CheckCircle2, XCircle, Package, PackagePlus, IndianRupee, ShoppingBag, Search as SearchIcon, Download, ChevronDown, UserCheck, Loader2, Share2 } from "lucide-react";
+import { Plus, RotateCcw, Trash2, Eye, Edit2, AlertTriangle, ArrowLeftRight, CheckCircle2, XCircle, Package, PackagePlus, IndianRupee, ShoppingBag, Search as SearchIcon, Download, ChevronDown, UserCheck, Loader2, Share2 } from "lucide-react";
 import { Formik, Form, Field, useFormikContext } from "formik";
 import { useDebounce } from "@/hook/useDebounce";
 import useUnreadHighlight, { UNREAD_ROW_CLASS } from "@/hook/useUnreadHighlight";
@@ -32,6 +32,10 @@ import QuickAddProductModal, { type QuickAddProductResult } from "@/pages/sells/
 import SaleInvoiceModal from "@/pages/sells/components/SaleInvoiceModal";
 import SaleCancellationDetails, { CancelledSaleBadge } from "@/pages/sells/components/SaleCancellationDetails";
 import SaleSerialReview from "@/shared/components/serials/SaleSerialReview";
+import EntryTypeBadge from "@/shared/components/EntryTypeBadge";
+import ReturnExchangeModal from "./components/ReturnExchangeModal";
+import useCanReturnExchange from "./hooks/useCanReturnExchange";
+import PendingReturns, { ReturnPendingBadge } from "@/shared/components/PendingReturns";
 import ProductSearchSelect from "@/pages/sells/components/ProductSearchSelect";
 import PaymentsEditor from "@/pages/sells/components/PaymentsEditor";
 import { validatePaymentRows, sumPaymentRows, needsBankAccount, PAYMENT_ENTRY_METHODS, type PaymentRow, type PaymentEntryMethod } from "@/pages/sells/utils/paymentRows";
@@ -71,7 +75,8 @@ interface FormItem {
   isQuickProduct?: boolean;
   /** Quick Add lines only: false when added as Software — no courier entry is created for it. */
   createsCourierEntry?: boolean;
-  /** Existing line already Out for Delivery / Done (from the sale detail) — quantity is locked. */
+  /** Existing line already Out for Delivery / Done (from the sale detail) — quantity is locked, but
+   *  it can be removed or swapped (the old product then has to come back). */
   isDispatched?: boolean;
   /** Stable React list key, independent of array position — rows can be deleted from the
    *  middle, and an index-based key would make React reuse a ProductSearchSelect instance
@@ -159,12 +164,17 @@ const FilterSync = ({
   return null;
 };
 
+const RETURN_LOCKED_TITLE = "Already sent out. You don't have permission to return or exchange it.";
+
 const Sells = () => {
   const queryClient = useQueryClient();
   const isUnread = useUnreadHighlight();
   const navigate = useNavigate();
   const auth = useSelector((state: RootState) => state.auth);
   const { permissions } = auth;
+
+  // Return / Exchange has its own permission: Admin only until granted in Route Setting.
+  const canReturnExchange = useCanReturnExchange();
 
   // Permission derivation
   const pagePermission = useMemo(() => {
@@ -449,6 +459,7 @@ const Sells = () => {
   const [saleDate, setSaleDate] = useState(getTodayISODate);
   // Cancel-sale dialog (restock / write-off) — the sale awaiting confirmation.
   const [saleToCancel, setSaleToCancel] = useState<SaleData | null>(null);
+  const [returnExchangeSale, setReturnExchangeSale] = useState<SaleData | null>(null);
   // Starts empty rather than with one blank placeholder row — an untouched placeholder used to
   // count as "row #1" (inflating Products Included, and getting caught by the "select a product
   // for row #1" validation the moment a Quick Add Product was added alongside it). The empty
@@ -461,6 +472,8 @@ const Sells = () => {
   const [originalItemsById, setOriginalItemsById] = useState<Record<number, { productId?: number; quantity: number; sellingPrice: number; notes?: string }>>({});
   // Existing lines the user removed in Edit — cancelled on the backend when the form is saved.
   const [removedItemIds, setRemovedItemIds] = useState<number[]>([]);
+  // Dispatched lines removed in this edit — listed above the products, with Undo, until saved.
+  const [removedDispatchedRows, setRemovedDispatchedRows] = useState<FormItem[]>([]);
 
   // The pinned "Other" product field option — a real, non-catalog Product row (isMasterProduct:
   // false, productType SOFTWARE) seeded once on the backend (see server.js#ensureOtherProductSeeded).
@@ -658,7 +671,7 @@ const Sells = () => {
   // A sale edit (remove / swap / quantity / add, or the header save) changes its courier rows —
   // refresh every courier view now instead of waiting for a reload.
   const invalidateCourierViews = () => {
-    for (const key of ["couriers", "courier-charge", "courier-edit-sale-detail", "courier-serials", "courier-view-siblings", "courier-view-serials"]) {
+    for (const key of ["couriers", "courier-charge", "courier-edit-sale-detail", "courier-serials", "courier-view-siblings", "courier-view-serials", "pending-returns"]) {
       queryClient.invalidateQueries({ queryKey: [key] });
     }
   };
@@ -812,6 +825,7 @@ const Sells = () => {
     setItems([]);
     setOriginalItemsById({});
     setRemovedItemIds([]);
+    setRemovedDispatchedRows([]);
     setSelectedSale(null);
   };
 
@@ -877,6 +891,7 @@ const Sells = () => {
     // Loading the lines isn't a line change — don't shift the saved total by it.
     setLastSyncedItemsTotal(saleItemsTotal);
     setRemovedItemIds([]);
+    setRemovedDispatchedRows([]);
     setNotes(sale.notes || "");
     if (activeSaleItems.length > 0) {
       setItems(
@@ -979,9 +994,21 @@ const Sells = () => {
   // "at least one product item" is only enforced at final submit time (see handleSubmit).
   // An existing (saved) line is only queued here — it's cancelled on the backend on Save.
   const handleRemoveItemRow = (index: number) => {
-    const removedId = items[index]?.id;
+    const row = items[index];
+    const removedId = row?.id;
     if (removedId) setRemovedItemIds((prev) => (prev.includes(removedId) ? prev : [...prev, removedId]));
+    if (removedId && row.isDispatched) {
+      // Undo brings back the saved line, not an unsaved swap made on the row before removing it.
+      const { productId, ...saved } = originalItemsById[removedId] ?? {};
+      setRemovedDispatchedRows((prev) => [...prev, { ...row, ...saved, productId: productId ?? row.productId }]);
+    }
     setItems((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleUndoRemoveDispatched = (row: FormItem) => {
+    setRemovedDispatchedRows((prev) => prev.filter((r) => r.id !== row.id));
+    setRemovedItemIds((prev) => prev.filter((id) => id !== row.id));
+    setItems((prev) => [...prev, row]);
   };
 
   // Adds a Quick Add Product line — the modal already created a real, non-master
@@ -1031,6 +1058,13 @@ const Sells = () => {
 
     setItems((prev) => {
       const copy = [...prev];
+      const row = copy[index];
+      const saved = row.isDispatched && row.id ? originalItemsById[row.id] : undefined;
+      // Back to the product that was sent — not a swap any more, so restore what was saved.
+      if (saved?.productId && saved.productId === Number(productId)) {
+        copy[index] = { ...row, productId: saved.productId, quantity: saved.quantity, sellingPrice: saved.sellingPrice };
+        return copy;
+      }
       copy[index] = {
         ...copy[index],
         productId: productId === "" ? "" : Number(productId),
@@ -1136,13 +1170,19 @@ const Sells = () => {
           const newNotes = row.notes?.trim() || "";
           // Product changed on a saved line → swap (one backend transaction covers qty/price too).
           if (original?.productId && Number(row.productId) !== original.productId) {
-            await saleService.swapSaleItem(saleId, row.id, {
+            const swapped = await saleService.swapSaleItem(saleId, row.id, {
               productId: Number(row.productId),
               quantity: newQuantity,
               sellingPrice: newPrice,
               notes: newNotes || undefined,
             });
-            const savedId = row.id;
+            // After dispatch the swap creates a new line — point the row at it, so a resubmit after a
+            // later failure doesn't touch the old (now removed) line.
+            const oldId = row.id;
+            const savedId = swapped.data?.data?.id ?? oldId;
+            if (savedId !== oldId) {
+              setItems((prev) => prev.map((r) => (r.id === oldId ? { ...r, id: savedId, isDispatched: false } : r)));
+            }
             const savedProductId = Number(row.productId);
             setOriginalItemsById((prev) => ({
               ...prev,
@@ -1333,13 +1373,31 @@ const Sells = () => {
 
   // Helper: Fulfillment / Stock indicator badge — reads the backend's real
   // allocated/fulfilled/backordered counters, not the removed shortage fields.
-  // Lines removed in Edit (cancelled) are hidden; a cancelled sale still lists all its lines.
+  // Something on the sale was sent out and can come back. The list has no courier status per line,
+  // so this goes by shipped quantity; the modal and backend check the real dispatch state.
+  const canReturnOrExchange = (sale: SaleData) =>
+    sale.status !== "CANCELLED" &&
+    (sale.items || []).some(
+      (i) => i.fulfillmentStatus !== "CANCELLED" && i.Product?.productType !== "SOFTWARE" && (i.fulfilledQuantity || 0) > (i.returnedQuantity || 0)
+    );
+
+  // Lines removed in Edit before dispatch are hidden; returned / exchanged ones stay listed with
+  // their type. A cancelled sale still lists all its lines.
   const visibleSaleItems = (saleItems: SaleItemData[]) => {
-    const active = saleItems.filter((i) => i.fulfillmentStatus !== "CANCELLED");
+    const active = saleItems.filter((i) => i.fulfillmentStatus !== "CANCELLED" || i.removedAt);
     return active.length > 0 ? active : saleItems;
   };
 
+  const renderItemEntryType = (item: SaleItemData, saleItems: SaleItemData[]) => {
+    if (item.removedAt) {
+      const wasExchanged = saleItems.some((i) => i.replacesSaleItemId === (item.exchangeGroupId ?? item.id));
+      return <EntryTypeBadge type={wasExchanged ? "EXCHANGE_RETURN" : "RETURN"} />;
+    }
+    return <EntryTypeBadge type={item.replacesSaleItemId ? "EXCHANGE" : null} />;
+  };
+
   const renderItemStockIndicator = (item: SaleItemData) => {
+    if (item.removedAt) return <ReturnPendingBadge quantity={item.returnPendingQuantity} />;
     const status = item.fulfillmentStatus;
     const backordered = item.backorderedQuantity || 0;
     const fulfilled = item.fulfilledQuantity || 0;
@@ -1725,6 +1783,7 @@ const Sells = () => {
                             {item.Product?.name || item.productName || `Product #${item.productId}`}
                           </span>
                           <span className="rounded bg-slate-100 px-1 text-[10px] font-bold text-slate-700">×{item.quantity}</span>
+                          {renderItemEntryType(item, sell.items ?? [])}
                           {renderItemStockIndicator(item)}
                         </div>
                       ))}
@@ -1759,6 +1818,14 @@ const Sells = () => {
                           <Edit2 className="h-3.5 w-3.5" />
                         )}
                         Edit
+                      </button>
+                    )}
+                    {canReturnExchange && canReturnOrExchange(sell) && (
+                      <button
+                        onClick={() => setReturnExchangeSale(sell)}
+                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-50"
+                      >
+                        <ArrowLeftRight className="h-3.5 w-3.5" /> Return
                       </button>
                     )}
                     {pagePermission.canDelete && sell.status !== "CANCELLED" && (
@@ -1846,6 +1913,7 @@ const Sells = () => {
                               <span className="rounded bg-slate-100 px-1 py-0.2 text-[10px] font-bold text-slate-700">
                                 ×{item.quantity}
                               </span>
+                              {renderItemEntryType(item, sell.items ?? [])}
                               {renderItemStockIndicator(item)}
                             </div>
                           ))}
@@ -1919,6 +1987,16 @@ const Sells = () => {
                               ) : (
                                 <Edit2 className="h-4 w-4" />
                               )}
+                            </button>
+                          )}
+                          {canReturnExchange && canReturnOrExchange(sell) && (
+                            <button
+                              onClick={() => setReturnExchangeSale(sell)}
+                              className="rounded p-1 text-amber-600 hover:bg-amber-50 transition"
+                              title="Return / Exchange"
+                              aria-label="Return / Exchange"
+                            >
+                              <ArrowLeftRight className="h-4 w-4" />
                             </button>
                           )}
                           {pagePermission.canDelete && sell.status !== "CANCELLED" && (
@@ -2254,9 +2332,33 @@ const Sells = () => {
                 </div>
                 {selectedSale && (
                   <p className="mb-3 text-[10px] text-slate-400">
-                    Before dispatch you can change quantity and price, add products, or remove a product. After dispatch use Return or Exchange.
+                    You can change, add or remove products.{" "}
+                    {canReturnExchange
+                      ? "If a product was already sent out, its quantity can't change, but you can remove it or choose a different product. The old one goes back into stock when it's marked as received."
+                      : "A product that was already sent out can't be removed or swapped without the Return / Exchange permission."}
                   </p>
                 )}
+
+                {removedDispatchedRows
+                  .filter((row) => row.id && removedItemIds.includes(row.id))
+                  .map((row) => (
+                    <div
+                      key={row._key}
+                      className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800"
+                    >
+                      <span>
+                        <span className="font-semibold">{row.productName || "Product"} ×{row.quantity}</span> was already sent out. It will be
+                        removed when you save, and goes back into stock when it's marked as received.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleUndoRemoveDispatched(row)}
+                        className="shrink-0 font-semibold text-[#3d6fe0] hover:underline"
+                      >
+                        Undo
+                      </button>
+                    </div>
+                  ))}
 
                 {items.length === 0 && (
                   <p className="rounded-lg border border-dashed border-slate-200 bg-white py-4 text-center text-xs text-slate-400">
@@ -2278,6 +2380,14 @@ const Sells = () => {
                     const isQuickProduct =
                       row.isQuickProduct === true ||
                       (!!selectedProd && selectedProd.isMasterProduct === false && selectedProd.name !== "Other");
+                    // A sent-out line whose product was changed: saving swaps it, so quantity opens up again.
+                    const savedProductId = row.id ? originalItemsById[row.id]?.productId : undefined;
+                    const isDispatchedSwap = !!row.isDispatched && !!row.productId && Number(row.productId) !== savedProductId;
+                    // Delivered software has nothing to send back — the backend only allows remove + add.
+                    const isDeliveredSoftware =
+                      !!row.isDispatched && productsList.find((p) => p.id === savedProductId)?.productType === "SOFTWARE";
+                    // Removing or swapping a sent-out line is a return/exchange (the backend enforces it).
+                    const isReturnLocked = !!row.isDispatched && !canReturnExchange;
                     const isNotStockTracked = isQuickProduct || selectedProd?.productType === "SOFTWARE" || selectedProd?.productType === "HARDWARE_ORDER_BASED";
                     const stockQty = selectedProd ? (selectedProd.available ?? 0) : 0;
                     const isShort =
@@ -2318,10 +2428,10 @@ const Sells = () => {
                               products={productsListForPicker}
                               value={row.productId}
                               onChange={(productId) => handleProductSelect(index, productId)}
-                              disabled={!!row.isDispatched}
+                              disabled={isDeliveredSoftware || isReturnLocked}
                               isLoading={isProductsLoading}
                               fallbackLabel={row.productName}
-                              title={row.isDispatched ? "Dispatched. Use Return or Exchange." : undefined}
+                              title={isDeliveredSoftware ? "Already delivered. Remove it and add the new product instead." : isReturnLocked ? RETURN_LOCKED_TITLE : row.isDispatched ? "Already sent out. Choose a different product to swap it." : undefined}
                             />
                           )}
                         </div>
@@ -2373,8 +2483,8 @@ const Sells = () => {
                             min="1"
                             required
                             value={row.quantity}
-                            disabled={!!row.isDispatched}
-                            title={row.isDispatched ? "Already dispatched. Use Return or Exchange." : undefined}
+                            disabled={!!row.isDispatched && !isDispatchedSwap}
+                            title={row.isDispatched && !isDispatchedSwap ? "Already sent out, so the quantity can't change." : undefined}
                             onChange={(e) =>
                               handleQuantityChange(
                                 index,
@@ -2384,8 +2494,8 @@ const Sells = () => {
                             onWheel={blurNumberInputOnWheel}
                             className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#3d6fe0] focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
                           />
-                          {row.isDispatched && (
-                            <p className="mt-0.5 text-[10px] leading-tight text-amber-700">Dispatched. Use Return or Exchange.</p>
+                          {row.isDispatched && !isDispatchedSwap && (
+                            <p className="mt-0.5 text-[10px] leading-tight text-amber-700">Already sent out</p>
                           )}
                         </div>
 
@@ -2424,19 +2534,26 @@ const Sells = () => {
                         </div>
 
                         {/* Remove — a saved line is removed on Save (stock released, courier row
-                            cancelled, total reduced); a dispatched line can't be removed. */}
+                            cancelled, total reduced); a dispatched line's stock waits for its return. */}
                         <div className="sm:pt-4">
                           <button
                             type="button"
                             onClick={() => handleRemoveItemRow(index)}
-                            disabled={!!row.isDispatched}
+                            disabled={isReturnLocked}
                             className="rounded p-1 text-slate-400 hover:text-rose-600 transition disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-slate-400"
-                            title={row.isDispatched ? "Dispatched. Use Return or Exchange." : row.id ? "Remove this product from the sale (applied when you save)" : "Remove Row"}
+                            title={isReturnLocked ? RETURN_LOCKED_TITLE : row.id ? "Remove this product from the sale (applied when you save)" : "Remove Row"}
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
                         </div>
                       </div>
+
+                      {isDispatchedSwap && (
+                        <p className="text-[11px] leading-snug text-amber-700 sm:pl-7">
+                          Swap: {row.productName || "the old product"} was already sent out and goes back into stock when it's marked as
+                          received. The new product gets its own courier entry.
+                        </p>
+                      )}
 
                       {/* Notes — Quick Add Product lines only */}
                       {isQuickProduct && (
@@ -2683,6 +2800,8 @@ const Sells = () => {
                                     </div>
                                   ) : (
                                     <>
+                                      {/* Money given back can only be deleted, not edited. */}
+                                      {Number(p.amount) > 0 && (
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -2700,6 +2819,7 @@ const Sells = () => {
                                       >
                                         <Edit2 className="h-3.5 w-3.5" />
                                       </button>
+                                      )}
                                       <button
                                         type="button"
                                         onClick={() => setDeletePaymentConfirmId(p.id ?? null)}
@@ -2868,6 +2988,7 @@ const Sells = () => {
 
             <div className="mt-4 space-y-4 text-xs text-slate-700">
               <SaleCancellationDetails sale={detail} />
+              {detail.id && <PendingReturns saleId={detail.id} />}
               {detail.id && detail.status !== "CANCELLED" && (
                 <SaleSerialReview saleId={detail.id} heading="Serial numbers" hideWhenEmpty />
               )}
@@ -3153,6 +3274,16 @@ const Sells = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {returnExchangeSale?.id && (
+        <ReturnExchangeModal
+          sale={returnExchangeSale}
+          products={productsListForPicker}
+          isProductsLoading={isProductsLoading}
+          bankAccounts={bankAccountsList}
+          onClose={() => setReturnExchangeSale(null)}
+        />
       )}
 
       {saleToCancel?.id && (

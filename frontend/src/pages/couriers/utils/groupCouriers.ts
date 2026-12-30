@@ -3,11 +3,21 @@ import type { CourierData } from "../../../services/courier.service";
 export interface CourierGroup {
     key: string;
     saleId: number | null;
+    /** Set when this is a separately sent product's own entry (see separateEntryKey). */
+    entryKey: string | null;
     /** True when at least one item in the group is still pending (mirrors the same "any
      *  outstanding work" rule the Pending/Completed split already used per-row). */
     pending: boolean;
     items: CourierData[];
 }
+
+/** The separate entry a shipment group belongs to, or null for the sale's original entry.
+ *  Mirrors backend/helper/courierEntry.js. */
+const separateEntryKey = (shipmentGroupId?: string | null): string | null =>
+    /^SALE-\d+-R\d+/.exec(shipmentGroupId || "")?.[0] ?? null;
+
+/** True when this row's product was removed from (or swapped on) its sale after dispatch. */
+export const isRemovedFromSale = (courier: CourierData): boolean => courier.SaleItem?.fulfillmentStatus === "CANCELLED";
 
 /**
  * Groups Courier rows that were auto-created together for one sale into a single Courier
@@ -20,6 +30,9 @@ export interface CourierGroup {
  * actions (updateCourierBySale/deleteCourierBySale) apply to every row regardless of which
  * shipmentGroupId it currently sits in.
  *
+ * Exception: a product sent after the original parcel already left (swapped or added after dispatch)
+ * is a separate parcel with its own status, so it gets its own entry (see separateEntryKey).
+ *
  * Manually-created (non-sale) entries have no saleId and always stay their own single-item group.
  */
 export const groupOutgoingCouriers = (couriers: CourierData[]): CourierGroup[] => {
@@ -28,7 +41,8 @@ export const groupOutgoingCouriers = (couriers: CourierData[]): CourierGroup[] =
     for (const courier of couriers) {
         // Cancelled rows (removed sale lines) are never part of a shipment.
         if (courier.status === "CANCELLED") continue;
-        const key = courier.saleId ? `sale-${courier.saleId}` : `manual-${courier.id}`;
+        const entryKey = courier.saleId ? separateEntryKey(courier.shipmentGroupId) : null;
+        const key = entryKey ?? (courier.saleId ? `sale-${courier.saleId}` : `manual-${courier.id}`);
 
         const existing = groups.get(key);
         if (existing) {
@@ -38,6 +52,7 @@ export const groupOutgoingCouriers = (couriers: CourierData[]): CourierGroup[] =
             groups.set(key, {
                 key,
                 saleId: courier.saleId ?? null,
+                entryKey,
                 pending: !!courier.pending,
                 items: [courier],
             });

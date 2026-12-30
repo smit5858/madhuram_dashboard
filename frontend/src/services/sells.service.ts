@@ -5,8 +5,8 @@ import type { CustomerType } from "@/shared/constants/customerType";
 
 export interface SaleItemData {
   id?: number;
-  /** Read-only (sale detail): the line went Out for Delivery / Done — its quantity can't change
-   *  and it can't be cancelled; only Return / Exchange. */
+  /** Read-only (sale detail): the line went Out for Delivery / Done — its quantity can't change.
+   *  It can still be removed or swapped; the old product then has to come back (returnPendingQuantity). */
   isDispatched?: boolean;
   saleId?: number;
   productId: number;
@@ -30,6 +30,14 @@ export interface SaleItemData {
   fulfilledQuantity?: number;
   backorderedQuantity?: number;
   returnedQuantity?: number;
+  /** Units removed/swapped after dispatch that aren't back in the office yet (stock not added back). */
+  returnPendingQuantity?: number;
+  /** Set when the line was returned or exchanged after dispatch. */
+  removedAt?: string | null;
+  /** Set on every line taken back in one exchange: the first of them. */
+  exchangeGroupId?: number | null;
+  /** The line this one was sent in exchange for (the first, when several came back). */
+  replacesSaleItemId?: number | null;
   /** Free-text line note — primarily used by Quick Add Product items (see QuickAddProductModal). */
   notes?: string | null;
   /** SerialUnit rows tied to this line item (SaleItem.hasMany(SerialUnit)) — RESERVED/SOLD
@@ -37,6 +45,37 @@ export interface SaleItemData {
   SerialUnits?: { id: number; serialNumber: string; status: string; autoPicked?: boolean; confirmedAt?: string | null }[];
   /** Shipped units with no serial unit on record (none was available when it went out). */
   serialShortfall?: number;
+}
+
+/** A product removed/swapped after dispatch that still has to come back (GET /sells/:id/pending-returns). */
+export interface PendingReturn {
+  saleItemId: number;
+  productName: string;
+  pendingQuantity: number;
+  isSerialized: boolean;
+  /** The exact units to expect back (serialized products only). */
+  serialUnits: { id: number; serialNumber: string }[];
+  removedAt: string | null;
+  removedBy: string | null;
+  /** Products sent instead; empty for a plain return. */
+  replacedBy: { productName: string | null; quantity: number }[];
+}
+
+/** Serialized products name the units that came back; others give a quantity. */
+export interface ReceiveReturnPayload {
+  quantity?: number;
+  serialUnitIds?: number[];
+  damaged?: boolean;
+}
+
+/** Products already sent out that come back, and what goes out instead (none = return only). */
+export interface ReturnExchangePayload {
+  /** serialUnitIds: serialized products only, exactly the units coming back. */
+  returns: { saleItemId: number; quantity: number; serialUnitIds?: number[] }[];
+  newItems: { productId: number; quantity: number; sellingPrice: number; notes?: string }[];
+  /** The price difference changing hands now, amounts positive. REFUND creates Expense entries,
+   *  COLLECT creates Income entries. */
+  settlement?: { direction: "REFUND" | "COLLECT"; payments: PaymentEntry[] };
 }
 
 /** One serial unit on a sale line, as returned by GET /sells/:id/serials. */
@@ -425,18 +464,34 @@ const updateSaleItem = (
   data: { quantity?: number; sellingPrice?: number; notes?: string }
 ) => httpService.put<{ success: boolean; message: string; data: SaleItemData }>(`/sells/${saleId}/items/${itemId}`, data);
 
-// Replaces a line's product before dispatch (stock of the old product released, the new one
-// reserved, courier row updated, sale total adjusted). Refused once dispatched.
+// Replaces a line's product (new product reserved, sale total adjusted). Before dispatch the same line
+// is updated and the old stock released. After dispatch the response is a NEW line with its own
+// courier entry, and the old product stays "return pending" until receiveReturnedItem.
 const swapSaleItem = (
   saleId: number,
   itemId: number,
   data: { productId: number; quantity: number; sellingPrice: number; notes?: string }
 ) => httpService.post<{ success: boolean; message: string; data: SaleItemData }>(`/sells/${saleId}/items/${itemId}/swap`, data);
 
-// Removes a line from a sale before dispatch — releases its stock/serials, cancels its courier row
-// and takes its value off the sale total. Refused once dispatched ("Use Return or Exchange").
+// Removes a line from a sale and takes its value off the sale total. Before dispatch its stock/serials
+// are released at once; after dispatch they come back only via receiveReturnedItem.
 const cancelSaleItem = (saleId: number, itemId: number, data: { reason?: string } = {}) =>
   httpService.post<{ success: boolean; message: string; data: SaleItemData }>(`/sells/${saleId}/items/${itemId}/cancel`, data);
+
+/** Return / Exchange in one step — see backend order.service.js#returnExchange. */
+const returnExchange = (saleId: number, data: ReturnExchangePayload) =>
+  httpService.post<{ success: boolean; message: string; data: { returnedItemIds: number[]; newItemIds: number[] } }>(
+    `/sells/${saleId}/return-exchange`,
+    data
+  );
+
+// ---- Products removed/swapped after dispatch that still have to come back (Sales or Courier team) ----
+const getPendingReturns = (saleId: number) =>
+  httpService.get<{ success: boolean; data: PendingReturn[] }>(`/sells/${saleId}/pending-returns`);
+
+/** The product is physically back: adds it to stock, or writes it off when damaged. */
+const receiveReturnedItem = (saleId: number, saleItemId: number, data: ReceiveReturnPayload) =>
+  httpService.post<{ success: boolean; message: string }>(`/sells/${saleId}/items/${saleItemId}/receive-return`, data);
 
 // ---- Serial review: auto-picked serials and shortfalls (Sales or Courier team) ----
 const getSaleSerials = (saleId: number) =>
@@ -460,6 +515,9 @@ const getSerialReviewCount = () =>
   httpService.get<{ success: boolean; data: { count: number } }>(`/sells/serial-review/count`);
 
 export default {
+  returnExchange,
+  getPendingReturns,
+  receiveReturnedItem,
   getSaleSerials,
   confirmSaleSerial,
   swapSaleSerial,

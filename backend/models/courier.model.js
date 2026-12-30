@@ -176,6 +176,13 @@ const Courier = sequelize.define(
       allowNull: true,
     },
 
+    // Set once a product is returned or exchanged after dispatch: EXCHANGE = the product sent instead,
+    // EXCHANGE_RETURN / RETURN = the original parcel, whose product is coming back. Null = normal.
+    entryType: {
+      type: DataTypes.ENUM("EXCHANGE", "EXCHANGE_RETURN", "RETURN"),
+      allowNull: true,
+    },
+
     // Traceability link between an Incoming courier record and the Outgoing courier record
     // auto-created for it when marked Done (see courier.controller.js#completeIncomingCourier).
     // Set on the IN row to point at the new OUT row; null for every other record.
