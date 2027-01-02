@@ -7,6 +7,7 @@ const { exportProducts: exportProductFile } = require("../services/productExport
 const { generateProductSharePdf } = require("../services/productShare.service");
 const productImageService = require("../services/productImage.service");
 const productDescriptionService = require("../services/productDescription.service");
+const softwarePdfService = require("../services/softwarePdf.service");
 
 const VALID_PRODUCT_TYPES = ["NON_SERIAL", "SERIALIZED", "SOFTWARE", "HARDWARE_ORDER_BASED"];
 
@@ -99,6 +100,7 @@ const serializeProduct = (p, serialCounts, latestSerialPrices = {}, imagesByProd
       purchasePrice: stock ? stock.purchasePrice : null,
       sellingPrice: stock ? stock.sellingPrice : null,
       dealer: null,
+      pdf: softwarePdfService.serializePdf(p),
     };
   }
 
@@ -341,6 +343,27 @@ exports.deleteProductImage = async (req, res) => {
   }
 };
 
+// POST /software/:id/pdf — multipart, field "file" (see middlewares/softwarePdfUpload.js). Sets the
+// item's single PDF, replacing any previous one.
+exports.uploadSoftwarePdf = async (req, res) => {
+  try {
+    const pdf = await softwarePdfService.setPdf(req.params.id, req.file);
+    return res.status(201).json({ success: true, message: "PDF uploaded", data: { pdf } });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+};
+
+// DELETE /software/:id/pdf
+exports.deleteSoftwarePdf = async (req, res) => {
+  try {
+    await softwarePdfService.removePdf(req.params.id);
+    return res.status(200).json({ success: true, message: "PDF removed", data: { pdf: null } });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+};
+
 // POST /products/description-media — raw JPEG/PNG body (see routes: rawImageBody). An image inserted
 // into the rich description editor; returns its public path (/public/product-media/<key>), which the
 // editor embeds. Not tied to a product yet — linked when the description is saved.
@@ -532,6 +555,22 @@ exports.getPublicDescriptionMedia = async (req, res) => {
     return sendImage(res, media, "public, max-age=31536000, immutable");
   } catch (err) {
     return res.status(500).json({ success: false, message: "Could not load this image" });
+  }
+};
+
+// GET /public/software-pdf/:pdfKey(/:name) — the PDF link sent to a customer. The random key is the
+// access control (independent of the public page being published); deactivating the item, or
+// replacing/removing its PDF, turns the link off. The trailing name only makes the link readable.
+exports.getPublicSoftwarePdf = async (req, res) => {
+  try {
+    const product = await softwarePdfService.findByPdfKey(req.params.pdfKey);
+    if (!product) {
+      return res.status(404).json({ success: false, message: "This file is not available" });
+    }
+    return await softwarePdfService.streamPdf(res, product);
+  } catch (err) {
+    if (res.headersSent) return res.destroy(err);
+    return res.status(500).json({ success: false, message: "Could not load this file" });
   }
 };
 

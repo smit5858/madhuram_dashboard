@@ -11,5 +11,8 @@ router.get("/products/:shareKey", productController.getPublicProduct);
 router.get("/products/:shareKey/images/:imageId", productController.getPublicProductImage);
 // Images embedded in product descriptions (random, unguessable keys).
 router.get("/product-media/:mediaKey", productController.getPublicDescriptionMedia);
+// PDF attached to a software item (random, unguessable key).
+router.get("/software-pdf/:pdfKey", productController.getPublicSoftwarePdf);
+router.get("/software-pdf/:pdfKey/:name", productController.getPublicSoftwarePdf);
 
 module.exports = router;

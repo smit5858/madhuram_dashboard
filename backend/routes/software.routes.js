@@ -5,6 +5,7 @@ const emitOnSuccess = require("../middlewares/emitOnSuccess");
 const authorize = require("../middlewares/authorize");
 const requireProductType = require("../middlewares/requireProductType");
 const rawImageBody = require("../middlewares/rawImageBody");
+const softwarePdfUpload = require("../middlewares/softwarePdfUpload");
 const authorizeAny = require("../middlewares/authorizeAny");
 const productController = require("../controllers/product.controller");
 
@@ -24,6 +25,9 @@ router.get("/:id/images/:imageId", authenticate, authorize("/software", "read"),
 router.post("/:id/images", authenticate, authorize("/software", "update"), softwareOnly, rawImageBody, realtime("image_added", ["stock:changed"]), productController.uploadProductImage);
 router.put("/:id/images/:imageId/cover", authenticate, authorize("/software", "update"), softwareOnly, realtime("image_updated", ["stock:changed"]), productController.setProductCoverImage);
 router.delete("/:id/images/:imageId", authenticate, authorize("/software", "update"), softwareOnly, realtime("image_deleted", ["stock:changed"]), productController.deleteProductImage);
+// The item's single PDF (max 50 MB), shared with customers through /public/software-pdf/<key>.
+router.post("/:id/pdf", authenticate, authorize("/software", "update"), softwareOnly, softwarePdfUpload, realtime("pdf_updated", ["stock:changed"]), productController.uploadSoftwarePdf);
+router.delete("/:id/pdf", authenticate, authorize("/software", "update"), softwareOnly, realtime("pdf_deleted", ["stock:changed"]), productController.deleteSoftwarePdf);
 router.get("/:id", authenticate, authorize("/software", "read"), softwareOnly, productController.getProductById);
 router.post("/", authenticate, authorize("/software", "create"), softwareOnly, realtime("created"), productController.createProduct);
 router.put("/:id", authenticate, authorize("/software", "update"), softwareOnly, realtime("updated"), productController.updateProduct);

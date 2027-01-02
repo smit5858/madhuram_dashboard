@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
-import { Check, ChevronDown, ChevronUp, ClipboardCopy, Download, ExternalLink, Globe, Link2, Loader2, MessageCircle, RotateCcw, Send, Share2, XCircle } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, ClipboardCopy, Download, ExternalLink, FileText, Globe, Link2, Loader2, MessageCircle, RotateCcw, Send, Share2, XCircle } from "lucide-react";
 import RichTextContent from "@/shared/components/richText/RichTextContent";
 import { descriptionImageUrls } from "@/shared/utils/richText";
 import { blurNumberInputOnWheel } from "@/shared/utils/input";
 import LOGO from "@/assets/logo.png";
 import productService, { type ProductApiBase, type ProductData, type ProductImageRef } from "@/services/product.service";
 import { useProductImages } from "@/hook/useProductImage";
+import { formatFileSize } from "@/shared/constants/afterServiceFiles";
 import { useDebounce } from "@/hook/useDebounce";
 import ProductImageUpload from "@/pages/products/components/ProductImageUpload";
 import { canShareFiles, downloadBlob, getBlobErrorMessage, shareFile } from "@/shared/utils/fileShare";
@@ -77,7 +78,13 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiB
   const sharePrice = priceText.trim() !== "" && Number.isFinite(parsedPrice) && parsedPrice > 0 ? Math.round(parsedPrice * 100) / 100 : null;
   const isPriceInvalid = priceText.trim() !== "" && sharePrice === null;
   const isPriceEdited = priceText !== storedPriceText;
-  const cp = useMemo(() => ({ ...baseProduct, sellingPrice: sharePrice }), [baseProduct, sharePrice]);
+  // Software with an attached PDF: its link goes in the message unless unticked for this share.
+  const attachedPdf = baseProduct.pdf;
+  const [includePdf, setIncludePdf] = useState(true);
+  const cp = useMemo(
+    () => ({ ...baseProduct, sellingPrice: sharePrice, pdf: includePdf ? baseProduct.pdf : null }),
+    [baseProduct, sharePrice, includePdf]
+  );
   // 0 tells the backend to hide the price; omitted means "use the stored price".
   const pdfPrice = isPriceEdited ? sharePrice ?? 0 : undefined;
   const debouncedPdfPrice = useDebounce(pdfPrice, 500);
@@ -229,6 +236,16 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiB
     }
   };
 
+  const handleCopyPdfLink = async () => {
+    if (!attachedPdf) return;
+    try {
+      await navigator.clipboard.writeText(attachedPdf.url);
+      toast.success("PDF link copied");
+    } catch {
+      toast.error("Could not copy — your browser blocked clipboard access");
+    }
+  };
+
   // Device share sheet with the message and the public link (which shows every photo).
   const handleShareLink = async () => {
     try {
@@ -300,6 +317,44 @@ const ProductShareModal = ({ product, onClose, canEditImage, onImageChange, apiB
                 : "Only for this share — the product's saved price is not changed. Leave empty to hide the price."}
             </p>
           </div>
+
+          {attachedPdf && (
+            <div className="mb-3 rounded-xl border border-slate-200 bg-white p-3">
+              <div className="flex items-center gap-2">
+                <FileText className="h-4 w-4 shrink-0 text-rose-500" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold text-slate-700" title={attachedPdf.name}>{attachedPdf.name}</p>
+                  <p className="text-[10px] text-slate-400">Attached PDF · {formatFileSize(attachedPdf.sizeBytes)}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyPdfLink}
+                  title="Copy PDF link"
+                  className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                </button>
+                <a
+                  href={attachedPdf.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open PDF"
+                  className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
+              <label className="mt-2 flex items-center gap-2 text-[11px] font-medium text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={includePdf}
+                  onChange={(e) => setIncludePdf(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-[#3d6fe0] focus:ring-[#3d6fe0]"
+                />
+                Include the PDF link in the message
+              </label>
+            </div>
+          )}
 
           {/* Public product page — a no-login link customers can open to see every photo and the formatted description. */}
           <div className="mb-3 rounded-xl border border-slate-200 bg-white p-3">

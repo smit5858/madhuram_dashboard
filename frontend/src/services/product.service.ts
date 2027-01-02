@@ -11,6 +11,13 @@ export interface ProductImageRef {
   id: number;
 }
 
+/** The PDF attached to a software item; `key` is its public link key (see softwarePdfLink). */
+export interface SoftwarePdfRef {
+  key: string;
+  name: string;
+  sizeBytes: number;
+}
+
 export interface ProductData {
   id: number;
   name: string;
@@ -30,6 +37,8 @@ export interface ProductData {
   images?: ProductImageRef[];
   /** Whether at least one product photo has been uploaded. */
   hasImage?: boolean;
+  /** SOFTWARE only — the attached PDF, if any. */
+  pdf?: SoftwarePdfRef | null;
   /** Currently on-hand/available count. NON_SERIAL/HARDWARE_ORDER_BASED: quantity - reserved.
    *  SERIALIZED: count of AVAILABLE units. SOFTWARE: null — not applicable, no stock concept. */
   currentStock: number | null;

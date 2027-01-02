@@ -3,15 +3,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSelector } from "react-redux";
 import toast from "react-hot-toast";
 import { Field, Form, Formik, useFormikContext, type FormikHelpers } from "formik";
-import { AppWindow, Search as SearchIcon, Plus, Edit2, Trash2, XCircle, RotateCcw, AlertTriangle, Lock, Share2 } from "lucide-react";
+import { AppWindow, Search as SearchIcon, Plus, Edit2, Trash2, XCircle, RotateCcw, AlertTriangle, FileText, Lock, Share2 } from "lucide-react";
 import { useDebounce } from "@/hook/useDebounce";
 import { type RootState } from "../../store/store";
 import FormikInput from "@/shared/components/formik-fields/FormikInput";
 import ProductShareModal from "@/pages/products/components/ProductShareModal";
 import ProductDescriptionField from "@/pages/products/components/ProductDescriptionField";
+import SoftwarePdfField, { type SoftwarePdfChange } from "@/pages/software/components/SoftwarePdfField";
 import { productDescriptionHtml } from "@/shared/utils/richText";
 import type { ProductData } from "../../services/product.service";
-import softwareService, { type SoftwareFilters, type UpdateSoftwarePayload } from "../../services/software.service";
+import softwareService, { type SoftwareFilters, type SoftwarePayload, type UpdateSoftwarePayload } from "../../services/software.service";
 import { softwareFormSchema } from "@/validation/product.validation";
 
 interface ApiErrorLike {
@@ -81,6 +82,9 @@ const Software = () => {
   const [pageSize, setPageSize] = useState(10);
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [selected, setSelected] = useState<ProductData | null>(null);
+  // PDF picked/removed in the open form (applied on save), and its upload percentage.
+  const [pdfChange, setPdfChange] = useState<SoftwarePdfChange>(undefined);
+  const [pdfProgress, setPdfProgress] = useState<number | null>(null);
   // Share → customer catalogue card modal (same as Products); null when closed.
   const [shareItem, setShareItem] = useState<ProductData | null>(null);
 
@@ -103,6 +107,7 @@ const Software = () => {
   const closeFormModal = () => {
     setIsFormModalOpen(false);
     setSelected(null);
+    setPdfChange(undefined);
   };
 
   const invalidateLists = () => {
@@ -115,23 +120,53 @@ const Software = () => {
     toast.error(err.response?.data?.message || err.message || fallback);
   };
 
+  /** Uploads/removes the PDF after the details are saved. Returns an error message, or null when done. */
+  const applyPdfChange = async (id: number): Promise<string | null> => {
+    if (pdfChange === undefined) return null;
+    try {
+      if (pdfChange === null) {
+        await softwareService.deletePdf(id);
+      } else {
+        setPdfProgress(0);
+        await softwareService.uploadPdf(id, pdfChange, setPdfProgress);
+      }
+      return null;
+    } catch (err) {
+      const e = err as ApiErrorLike;
+      return e.response?.data?.message || e.message || "Please try again";
+    } finally {
+      setPdfProgress(null);
+    }
+  };
+
+  /** If only the PDF failed, the form stays open on the saved item, so saving again retries the PDF
+   *  instead of creating a second software. */
+  const onSaved = (item: ProductData, message: string, pdfError: string | null) => {
+    invalidateLists();
+    if (pdfError) {
+      setSelected(item);
+      toast.error(`Software saved, but the PDF was not updated: ${pdfError}`);
+      return;
+    }
+    toast.success(message);
+    closeFormModal();
+  };
+
   const createMutation = useMutation({
-    mutationFn: softwareService.createSoftware,
-    onSuccess: (res) => {
-      toast.success(res.data?.message || "Software created successfully");
-      invalidateLists();
-      closeFormModal();
+    mutationFn: async (data: SoftwarePayload) => {
+      const res = await softwareService.createSoftware(data);
+      return { res, pdfError: await applyPdfChange(res.data.data.id) };
     },
+    onSuccess: ({ res, pdfError }) => onSaved(res.data.data, res.data.message || "Software created successfully", pdfError),
     onError: onMutationError("Failed to create software"),
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }: { id: number; data: UpdateSoftwarePayload }) => softwareService.updateSoftware(id, data),
-    onSuccess: (res) => {
-      toast.success(res.data?.message || "Software updated successfully");
-      invalidateLists();
-      closeFormModal();
+    mutationFn: async ({ id, data }: { id: number; data: UpdateSoftwarePayload }) => {
+      const res = await softwareService.updateSoftware(id, data);
+      return { res, pdfError: await applyPdfChange(id) };
     },
+    onSuccess: ({ res, pdfError }) => onSaved(res.data.data, res.data.message || "Software updated successfully", pdfError),
     onError: onMutationError("Failed to update software"),
   });
 
@@ -187,6 +222,10 @@ const Software = () => {
   };
 
   const isMutating = createMutation.isPending || updateMutation.isPending;
+  // While saving (a 50 MB PDF can take a while) the form can't be closed by accident.
+  const requestCloseFormModal = () => {
+    if (!isMutating) closeFormModal();
+  };
 
   return (
     <div className="space-y-6 p-6 bg-white rounded-xl shadow-md flex flex-col gap-6">
@@ -304,7 +343,14 @@ const Software = () => {
                       {(paginationMeta.page - 1) * paginationMeta.limit + index + 1}
                     </td>
                     <td className="px-4 py-3.5">
-                      <div className="font-semibold text-slate-900 whitespace-nowrap">{item.name}</div>
+                      <div className="flex items-center gap-1.5 font-semibold text-slate-900 whitespace-nowrap">
+                        {item.name}
+                        {item.pdf && (
+                          <span title={`PDF: ${item.pdf.name}`}>
+                            <FileText className="h-3.5 w-3.5 text-rose-500" />
+                          </span>
+                        )}
+                      </div>
                       {item.description && <div className="text-[11px] text-slate-400 max-w-xs truncate">{item.description}</div>}
                     </td>
                     <td className="px-4 py-3.5 whitespace-nowrap">{formatCurrency(item.purchasePrice)}</td>
@@ -425,7 +471,7 @@ const Software = () => {
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-sm"
           onClick={(e) => {
-            if (e.target === e.currentTarget) closeFormModal();
+            if (e.target === e.currentTarget) requestCloseFormModal();
           }}
         >
           <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
@@ -433,7 +479,8 @@ const Software = () => {
               <h3 className="text-lg font-bold text-slate-900">{selected ? "Edit Software" : "Add New Software"}</h3>
               <button
                 type="button"
-                onClick={closeFormModal}
+                onClick={requestCloseFormModal}
+                disabled={isMutating}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition"
               >
                 <XCircle className="h-5 w-5" />
@@ -466,6 +513,17 @@ const Software = () => {
                     <Field name="sellingPrice" type="number" label="Selling Price" placeholder="0.00" component={FormikInput} />
                   </div>
 
+                  {/* Uploading needs the "update" permission, same as product photos. */}
+                  {pagePermission.canUpdate && (
+                    <SoftwarePdfField
+                      saved={selected?.pdf ?? null}
+                      change={pdfChange}
+                      onChange={setPdfChange}
+                      disabled={isMutating}
+                      progress={pdfProgress}
+                    />
+                  )}
+
                   {selected && (
                     <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
                       <input
@@ -481,8 +539,9 @@ const Software = () => {
                   <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
                     <button
                       type="button"
-                      onClick={closeFormModal}
-                      className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition"
+                      onClick={requestCloseFormModal}
+                      disabled={isMutating}
+                      className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition disabled:opacity-50"
                     >
                       Cancel
                     </button>

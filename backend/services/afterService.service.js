@@ -155,11 +155,10 @@ const contentDisposition = (type, fileName) => {
 };
 
 /**
- * Streams a stored file as an attachment. The Content-Type always comes from our own config, and
- * nosniff stops the browser from second-guessing it.
+ * Streams a file from disk. The Content-Type always comes from our own config, and nosniff stops the
+ * browser from second-guessing it. Also used for software PDFs (softwarePdf.service.js).
  */
-const streamFile = async (res, fileRow) => {
-  const filePath = storedFilePath(fileRow.afterServiceId, fileRow.storedName);
+const streamStoredFile = async (res, { filePath, extension, originalName, disposition = "attachment" }) => {
   let stat;
   try {
     stat = await fs.promises.stat(filePath);
@@ -168,20 +167,27 @@ const streamFile = async (res, fileRow) => {
   }
 
   res.set({
-    "Content-Type": ALLOWED_FILE_TYPES[fileRow.extension]?.mime || "application/octet-stream",
+    "Content-Type": ALLOWED_FILE_TYPES[extension]?.mime || "application/octet-stream",
     "Content-Length": String(stat.size),
-    "Content-Disposition": contentDisposition("attachment", fileRow.originalName),
+    "Content-Disposition": contentDisposition(disposition, originalName),
     "X-Content-Type-Options": "nosniff",
   });
 
   const stream = fs.createReadStream(filePath);
   stream.on("error", (err) => {
-    logger.error(`Failed to stream After Service file ${fileRow.id}: ${err.message}`);
+    logger.error(`Failed to stream file ${filePath}: ${err.message}`);
     if (!res.headersSent) res.status(500).json({ success: false, message: "Failed to read file" });
     else res.destroy(err);
   });
   return stream.pipe(res);
 };
+
+const streamFile = (res, fileRow) =>
+  streamStoredFile(res, {
+    filePath: storedFilePath(fileRow.afterServiceId, fileRow.storedName),
+    extension: fileRow.extension,
+    originalName: fileRow.originalName,
+  });
 
 module.exports = {
   STAGING_DIR,
@@ -192,4 +198,5 @@ module.exports = {
   deleteStoredFile,
   serializeFile,
   streamFile,
+  streamStoredFile,
 };

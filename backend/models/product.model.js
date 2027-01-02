@@ -64,6 +64,21 @@ const Product = sequelize.define(
       allowNull: false,
       defaultValue: true,
     },
+    // SOFTWARE only: the one PDF attached to this item (services/softwarePdf.service.js). Stored at
+    // <UPLOAD_DIR>/software/<pdfKey>.pdf; pdfKey is a random UUID and also the public link's key, so
+    // replacing or removing the PDF makes the old link stop working.
+    pdfKey: {
+      type: DataTypes.STRING(36),
+      allowNull: true,
+    },
+    pdfName: {
+      type: DataTypes.STRING,
+      allowNull: true,
+    },
+    pdfSize: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
     // LEGACY — photos now live in the product_images table (models/productImage.model.js). This
     // column only holds a file name under backend/uploads/products that hasn't been moved into the
     // DB yet; migrateLegacyProductImageFiles (services/productImage.service.js) moves it on server

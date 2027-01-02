@@ -1,5 +1,6 @@
-import type { ProductData } from "@/services/product.service";
+import type { ProductData, SoftwarePdfRef } from "@/services/product.service";
 import { toAbsoluteApiUrl } from "@/services/http-service";
+import { formatFileSize } from "@/shared/constants/afterServiceFiles";
 import { htmlToWhatsAppText, toDisplayHtml } from "@/shared/utils/richText";
 
 /** Shareable product link. It points at the API (backend public.routes.js), which serves WhatsApp the
@@ -8,6 +9,10 @@ export const productShareLink = (shareKey: string, name: string) => {
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
   return toAbsoluteApiUrl(`/public/p/${encodeURIComponent(shareKey)}${slug ? `/${slug}` : ""}`);
 };
+
+/** No-login link to a software item's PDF. Works until the PDF is replaced/removed or the item deactivated. */
+export const softwarePdfLink = (pdf: SoftwarePdfRef) =>
+  toAbsoluteApiUrl(`/public/software-pdf/${encodeURIComponent(pdf.key)}/${encodeURIComponent(pdf.name)}`);
 
 export const SHARE_COMPANY_NAME = "Madhuram Motors";
 export const SHARE_TAGLINE = "Car Diagnostic Solution";
@@ -24,6 +29,8 @@ export interface CustomerProduct {
   descriptionHtml: string | null;
   /** Public product page — only while the product is published. */
   publicUrl: string | null;
+  /** Software's attached PDF, as a link the customer can open. */
+  pdf: { name: string; sizeBytes: number; url: string } | null;
 }
 
 const hasValue = (v: unknown) => v !== null && v !== undefined && String(v).trim() !== "";
@@ -50,6 +57,7 @@ export const toCustomerProduct = (p: ProductData): CustomerProduct => {
     sellingPrice: price !== null && price > 0 ? price : null,
     descriptionHtml: p.descriptionHtml || null,
     publicUrl: p.isPublished && p.shareKey ? productShareLink(p.shareKey, p.name) : null,
+    pdf: p.pdf ? { name: p.pdf.name, sizeBytes: p.pdf.sizeBytes, url: softwarePdfLink(p.pdf) } : null,
   };
 };
 
@@ -79,6 +87,7 @@ export const buildProductShareMessage = (cp: CustomerProduct): string => {
   }
   // WhatsApp text can't carry photos or formatting — the public page shows both.
   if (cp.publicUrl) lines.push("", "🖼️ *View photos & full details:*", cp.publicUrl);
+  if (cp.pdf) lines.push("", `📎 *PDF:* ${cp.pdf.name} (${formatFileSize(cp.pdf.sizeBytes)})`, cp.pdf.url);
   lines.push(
     "",
     DIVIDER,
@@ -112,6 +121,7 @@ export const buildProductDetailsHtml = (cp: CustomerProduct): string => {
     if (cp.features.length) parts.push(`<ul>${cp.features.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}</ul>`);
   }
   if (cp.publicUrl) parts.push(`<p>Photos &amp; full details: <a href="${escapeHtml(cp.publicUrl)}">${escapeHtml(cp.publicUrl)}</a></p>`);
+  if (cp.pdf) parts.push(`<p>PDF: <a href="${escapeHtml(cp.pdf.url)}">${escapeHtml(cp.pdf.name)}</a></p>`);
   parts.push(`<p><em>${escapeHtml(SHARE_COMPANY_NAME)} — ${escapeHtml(SHARE_TAGLINE)}</em></p>`);
   return parts.join("");
 };

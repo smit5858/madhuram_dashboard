@@ -159,3 +159,14 @@ export const editSerialUnitSchema = z
     message: "Select the customer this unit is reserved/sold to",
     path: ["saleItemId"],
   });
+
+/** Mirrors backend services/softwarePdf.service.js#MAX_PDF_BYTES. */
+const MAX_SOFTWARE_PDF_BYTES = 50 * 1024 * 1024;
+
+/** null when the file may be attached to a software item, otherwise a user-facing reason. */
+export const validateSoftwarePdf = (file: File): string | null => {
+  if (!/\.pdf$/i.test(file.name)) return "Only PDF files are allowed";
+  if (file.size === 0) return "This PDF is empty";
+  if (file.size > MAX_SOFTWARE_PDF_BYTES) return "PDF must be 50 MB or smaller";
+  return null;
+};
