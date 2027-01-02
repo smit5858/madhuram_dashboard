@@ -246,6 +246,16 @@ exports.getAssignableSaleLines = async (req, res) => {
   }
 };
 
+// PUT /inventory/reservations/:saleItemId/free — releases a sale line's reserved stock (serialized or not)
+exports.freeReservation = async (req, res) => {
+  try {
+    const data = await inventoryService.freeReservedLine({ saleItemId: req.params.saleItemId, userId: req.user.id });
+    return res.status(200).json({ success: true, message: `${data.freed} reserved pc freed`, data });
+  } catch (err) {
+    return errorResponse(res, err);
+  }
+};
+
 // PUT /inventory/serials/:id/details — { serialNumber, purchasePrice, sellingPrice, purchaseDate, dealerId, status, saleItemId }
 exports.updateSerialUnit = async (req, res) => {
   try {

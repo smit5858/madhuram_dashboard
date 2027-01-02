@@ -623,6 +623,7 @@ exports.getProductById = async (req, res) => {
       const data = {
         ...serializeProduct(product, {}, {}, imagesByProduct),
         purchases: Array.from(groupsByDate.values()),
+        reservations: await inventoryService.getReservedLines(id),
       };
       return res.status(200).json({ success: true, data });
     }
@@ -655,6 +656,7 @@ exports.getProductById = async (req, res) => {
       data: {
         ...base,
         total: counts.total,
+        reservations: await inventoryService.getReservedLines(id),
         // Sales still waiting for a serial pick in Courier — they hold AVAILABLE units by count,
         // which is why Available can be lower than the AVAILABLE rows in the unit list.
         waitingForSerial: waitingForSerial.map((l) => ({

@@ -1,5 +1,6 @@
 import httpService from "./http-service";
 import type { ProductType } from "@/shared/enum/product-type";
+import type { CourierStatus } from "@/shared/constants/courierStatus";
 
 export interface DealerRef {
   id: number;
@@ -92,11 +93,28 @@ export interface WaitingForSerialLine {
   quantity: number;
 }
 
+/** A sale line holding reserved (not dispatched) units of the product. */
+export interface ReservedLine {
+  saleItemId: number;
+  saleId: number;
+  invoiceNumber: string | null;
+  customerName: string | null;
+  saleDate: string | null;
+  quantity: number;
+  /** SERIALIZED only — units already picked in Courier; can be fewer than `quantity`. */
+  serialNumbers: string[];
+  courierStatus: CourierStatus | null;
+  /** False once the order's courier has gone Out for Delivery / Done. */
+  canFree: boolean;
+}
+
 export interface ProductDetail extends ProductData {
   total?: number;
   /** SERIALIZED only — sales waiting for a serial pick in Courier; they hold AVAILABLE units. */
   waitingForSerial?: WaitingForSerialLine[];
   units?: SerialUnitDetail[];
+  /** Every type except SOFTWARE — who the reserved stock is kept for. */
+  reservations?: ReservedLine[];
   /** NON_SERIAL only — one row per purchase date, merging same-day restock batches. */
   purchases?: PurchaseHistoryEntry[];
 }

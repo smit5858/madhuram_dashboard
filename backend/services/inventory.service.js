@@ -1609,6 +1609,113 @@ const allocateBackorders = async (productId, { transaction } = {}) => {
   });
 };
 
+// Courier statuses at which a line's goods have left the office — its reservation can't be freed.
+const LEFT_OFFICE_COURIER_STATUSES = ["OUT_FOR_DELIVERY", "DONE"];
+
+// Sale lines currently holding reserved (allocated, not dispatched) units of a product — the
+// Products page's "Reserved For" list. Same shape for stock-tracked and SERIALIZED products; for
+// SERIALIZED, `serialNumbers` are the units already picked (may be fewer than `quantity`, since
+// serials are only picked in Courier). Oldest first, like the backorder sweep.
+const getReservedLines = async (productId, { transaction } = {}) => {
+  const items = await SaleItem.findAll({
+    where: { productId, allocatedQuantity: { [Op.gt]: 0 }, fulfillmentStatus: { [Op.ne]: "CANCELLED" } },
+    include: [
+      {
+        model: Sale,
+        attributes: ["id", "invoiceNumber", "customerName", "createdAt"],
+        where: { status: { [Op.ne]: "CANCELLED" } },
+      },
+    ],
+    order: [["createdAt", "ASC"], ["id", "ASC"]],
+    transaction,
+  });
+  if (items.length === 0) return [];
+  const ids = items.map((i) => i.id);
+  const units = await SerialUnit.findAll({
+    where: { saleItemId: ids, status: "RESERVED" },
+    attributes: ["saleItemId", "serialNumber"],
+    order: [["id", "ASC"]],
+    transaction,
+  });
+  const couriers = await Courier.findAll({
+    where: { saleItemId: ids, status: { [Op.ne]: "CANCELLED" } },
+    attributes: ["saleItemId", "status"],
+    order: [["id", "ASC"]],
+    transaction,
+  });
+  return items.map((i) => {
+    const statuses = couriers.filter((c) => c.saleItemId === i.id).map((c) => c.status);
+    const left = statuses.find((s) => LEFT_OFFICE_COURIER_STATUSES.includes(s));
+    return {
+      saleItemId: i.id,
+      saleId: i.saleId,
+      invoiceNumber: i.Sale.invoiceNumber,
+      customerName: i.Sale.customerName,
+      saleDate: i.Sale.createdAt,
+      quantity: i.allocatedQuantity,
+      serialNumbers: units.filter((u) => u.saleItemId === i.id).map((u) => u.serialNumber),
+      courierStatus: left || statuses[0] || null,
+      canFree: !left,
+    };
+  });
+};
+
+// Frees everything a sale line has reserved so the stock can be sold to someone else. The order
+// itself stays: those units go back on backorder and its open courier to Waiting for Stock, and the
+// next Receive Stock allocates them again through the normal FIFO sweep. No sweep runs here — it
+// would hand the freed units straight back to this (or another waiting) order.
+const freeReservedLine = async ({ saleItemId, userId }, { transaction } = {}) => {
+  return withTransaction(transaction, async (t) => {
+    const ref = await SaleItem.findByPk(saleItemId, { attributes: ["id", "productId"] });
+    if (!ref) throw httpError("Order item not found", 404);
+    // Product before SaleItem, same lock order as receiveStock/allocateBackorders (deadlock-safe).
+    const product = await Product.findByPk(ref.productId, { transaction: t, lock: true });
+    assertProduct(product);
+    if (product.productType === "SOFTWARE" || isNonInventoryProduct(product)) {
+      throw httpError("This product has no reserved stock to free", 400);
+    }
+
+    const item = await SaleItem.findByPk(saleItemId, { transaction: t, lock: true });
+    const quantity = item && item.fulfillmentStatus !== "CANCELLED" ? item.allocatedQuantity : 0;
+    if (!quantity) throw httpError("This order no longer has any reserved stock — refresh and check again", 409);
+
+    const couriers = await Courier.findAll({
+      where: { saleItemId, status: { [Op.ne]: "CANCELLED" } },
+      transaction: t,
+      lock: true,
+    });
+    if (couriers.some((c) => LEFT_OFFICE_COURIER_STATUSES.includes(c.status))) {
+      throw httpError("This order has already gone Out for Delivery — its stock can't be freed", 409);
+    }
+
+    await releaseReservation(
+      {
+        productId: product.id,
+        saleItemId,
+        quantity,
+        userId,
+        reason: `Freed ${quantity} reserved unit(s) from sale item #${saleItemId} — order back to waiting for stock`,
+        clearSerials: true,
+      },
+      { transaction: t }
+    );
+    item.allocatedQuantity -= quantity;
+    item.backorderedQuantity += quantity;
+    await item.save({ transaction: t });
+
+    for (const courier of couriers) {
+      courier.status = "WAITING_FOR_STOCK";
+      courier.productStockStatus = "OUT_OF_STOCK";
+      courier.pending = true;
+      await courier.save({ transaction: t });
+    }
+
+    await recomputeItemAndSaleStatus(item, { transaction: t });
+    await refreshSerialReview([item.id], { transaction: t });
+    return { productId: product.id, saleId: item.saleId, saleItemId: item.id, freed: quantity };
+  });
+};
+
 // Manual admin adjustment — NON_SERIAL only. SERIALIZED inventory is never adjusted as a
 // bare number; use receiveStock (add units) or updateSerialStatus (write off a unit) instead.
 const adjustStock = async ({ productId, delta, userId, notes, reason }, { transaction } = {}) => {
@@ -2082,6 +2189,8 @@ module.exports = {
   reserveStock,
   releaseReservation,
   clearPickedSerials,
+  getReservedLines,
+  freeReservedLine,
   writeOffReservation,
   fulfillStock,
   reassignSerials,

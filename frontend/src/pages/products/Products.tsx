@@ -27,6 +27,7 @@ import { type RootState } from "../../store/store";
 import FormikInput from "@/shared/components/formik-fields/FormikInput";
 import FormikPhoneInput from "@/shared/components/formik-fields/FormikPhoneInput";
 import ExportDropdown from "@/shared/components/ExportDropdown";
+import ReservedStockList from "@/pages/products/components/ReservedStockList";
 import ProductShareModal from "@/pages/products/components/ProductShareModal";
 import ProductImageUpload from "@/pages/products/components/ProductImageUpload";
 import ProductDescriptionField from "@/pages/products/components/ProductDescriptionField";
@@ -2382,6 +2383,15 @@ const Products = () => {
                         </div>
                       )}
                     </div>
+                  )}
+
+                  {detailProduct.reservations && detailProduct.reservations.length > 0 && (
+                    <ReservedStockList
+                      productName={detailProduct.name}
+                      isSerialized={detailProduct.productType === "SERIALIZED"}
+                      reservations={detailProduct.reservations}
+                      canFree={pagePermission.canUpdate}
+                    />
                   )}
 
                   {STOCK_TRACKED_PRODUCT_TYPES.includes(detailProduct.productType) && (

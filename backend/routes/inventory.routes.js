@@ -18,6 +18,7 @@ router.get("/serials/:id", authenticate, authorize("/products", "read"), invento
 router.put("/serials/:id", authenticate, authorize("/products", "update"), realtime("updated"), inventoryController.updateSerialStatus);
 router.put("/serials/:id/details", authenticate, authorize("/products", "update"), realtime("updated"), inventoryController.updateSerialUnit);
 router.get("/products/:productId/sale-lines", authenticate, authorize("/products", "read"), inventoryController.getAssignableSaleLines);
+router.put("/reservations/:saleItemId/free", authenticate, authorize("/products", "update"), realtime("freed"), inventoryController.freeReservation);
 router.delete("/serials/:id",authenticate, authorize("/products", "delete"), realtime("deleted"), inventoryController.deleteSerialUnit);
 router.get("/backorders", authenticate, authorize("/products", "read"), inventoryController.getBackorders);
 

@@ -97,6 +97,12 @@ const getAssignableSaleLines = (productId: number, config?: { signal?: AbortSign
 const updateSerialUnit = (id: number, data: UpdateSerialUnitPayload) =>
   httpService.put<{ success: boolean; message: string; data: SerialUnitData }>(`/inventory/serials/${id}/details`, data);
 
+/** Releases everything a sale line has reserved; the order goes back to waiting for stock. */
+const freeReservation = (saleItemId: number) =>
+  httpService.put<{ success: boolean; message: string; data: { saleItemId: number; freed: number } }>(
+    `/inventory/reservations/${saleItemId}/free`
+  );
+
 const deleteSerialUnit = (id: number) =>
   httpService.delete<{ success: boolean; message: string; data: { id: number } }>(`/inventory/serials/${id}`);
 
@@ -130,6 +136,7 @@ export default {
   updateSerialStatus,
   getAssignableSaleLines,
   updateSerialUnit,
+  freeReservation,
   deleteSerialUnit,
   addHistoricalSerials,
 };
